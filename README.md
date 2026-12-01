@@ -2,7 +2,7 @@
 
 Ro i dine faner. Tabloom er en Chrome-udvidelse, der samler dine faner i grupper, lærer hvordan du bruger dem, og foreslår hvad du er færdig med.
 
-**Download:** [tabloom.pages.dev](https://tabloom.pages.dev) · [seneste version](https://github.com/jxfriis/tabloom/releases/latest/download/tabloom.zip)
+**Download:** [tabloom-app.pages.dev](https://tabloom-app.pages.dev) · [seneste version](https://github.com/jxfriis/tabloom/releases/latest/download/tabloom.zip)
 
 ## Installér
 1. Download `tabloom.zip` og pak den ud.
