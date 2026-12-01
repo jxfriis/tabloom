@@ -28,7 +28,7 @@ body { overflow-x: hidden; }
 a { color: inherit; }
 img { display: block; }
 .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
-@media (max-width: 600px) { .wrap { padding: 0 16px; } }
+@media (max-width: 600px) { .wrap { padding: 0 20px; } }
 
 /* Keycap surfaces (same 3D language as the extension) */
 .cap { background: var(--cap); border: 1px solid var(--cap-edge); border-radius: 12px; box-shadow: var(--shine), var(--lip); }
@@ -54,8 +54,9 @@ nav .links a.text:hover { color: var(--text); background: #1b1d22; }
 @media (max-width: 600px) { nav .links a.text { display: none; } }
 
 /* Hero */
-.hero { display: grid; grid-template-columns: 1.05fr .95fr; gap: 48px; align-items: center; padding: 72px 0 80px; }
-@media (max-width: 880px) { .hero { grid-template-columns: 1fr; padding: 40px 0 56px; gap: 40px; } }
+.hero { display: grid; grid-template-columns: 1.05fr .95fr; gap: 48px; align-items: center; padding-top: 72px; padding-bottom: 80px; }   /* only top/bottom – keep the side gutter from .wrap */
+@media (max-width: 880px) { .hero { grid-template-columns: 1fr; padding-top: 40px; padding-bottom: 56px; gap: 40px; } }
+@media (max-width: 600px) { .cta .btn { flex: 1 1 100%; justify-content: center; } .hero .lead { font-size: 17px; } }
 .eyebrow { display: inline-flex; align-items: center; gap: 8px; font: 12px var(--mono); color: var(--muted); padding: 5px 10px; border-radius: 999px;
   background: #0b0c0f; border: 1px solid #1f2228; box-shadow: inset 0 1px 3px #0009; }
 .eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
