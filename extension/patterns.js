@@ -38,7 +38,7 @@ export const PRIOR = {
   histDays: -2.2, histPages: -0.2                 // from browser history, if you allowed it
 };
 
-export function emptyModel() { return { w: { ...PRIOR }, n: 0, acc: null, hits: 0, misses: 0, lastTrain: [], pv: PRIOR_VERSION }; }
+export function emptyModel() { return { w: { ...PRIOR }, n: 0, acc: null, hits: 0, misses: 0, log: [], lastTrain: [], pv: PRIOR_VERSION }; }
 export function emptyPatterns() { return { v: 2, groups: {}, snooze: {}, model: emptyModel() }; }
 
 export function normalizePatterns(p) {
@@ -286,8 +286,10 @@ export function untrain(p, delta) {
 export function trainGroup(p, g, label, weight = 1, now = Date.now(), opts) {
   const x = features(g, p, now);
   if (!x) return null;
-  const { delta, hit, counted } = train(p, x, label, weight, opts);
-  return { x, delta, hit, counted };
+  const { pr, delta, hit, counted } = train(p, x, label, weight, opts);
+  // Keep the last 50 scored decisions so you can see exactly what it guessed.
+  if (counted) p.model.log = [{ at: now, name: g.name, p: Math.round(pr * 100) / 100, label, hit }, ...(p.model.log || [])].slice(0, 50);
+  return { x, delta, hit, counted, at: now };
 }
 
 // After how much idle time (min) the model would start suggesting this group.
@@ -311,7 +313,7 @@ export function closeChanceAfter(e, patterns, name, kind = 'topic', idleMin = 14
 export function modelStats(patterns) {
   const m = normalizePatterns(patterns).model;
   const hits = m.hits || 0, misses = m.misses || 0, total = hits + misses;
-  return { examples: Math.round(m.n), accuracy: m.acc, hits, misses, total, rate: total ? hits / total : null };
+  return { examples: Math.round(m.n), accuracy: m.acc, hits, misses, total, rate: total ? hits / total : null, log: Array.isArray(m.log) ? m.log : [] };
 }
 
 function explain(pred, e, idleMs, kind) {

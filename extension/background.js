@@ -185,7 +185,7 @@ async function closeTabs(m) {
       const n = byGroup.get(g.name)?.n || 0, total = size.get(g.name) || 0;
       if (total && n / total >= 0.5) {
         const step = trainGroup(p, g, 1, accepted.has(g.name) ? 1.5 : 1, now);
-        if (step) lastTrain.push({ name: g.name, delta: step.delta, hit: step.hit, counted: step.counted });
+        if (step) lastTrain.push({ name: g.name, delta: step.delta, hit: step.hit, counted: step.counted, at: step.at });
       } else if (!n) trainGroup(p, g, 0, 0.1, now);
     }
     p.model.lastTrain = lastTrain;
@@ -234,7 +234,7 @@ async function handle(m) {
     const p = await loadPatterns(), group = typeof m.group === 'string' ? m.group : undefined;
     // Remember exactly what this Behold changed, so Fortryd can take it back.
     const undo = { key: m.key, group, snoozeBefore: p.snooze[m.key] ?? null, keptBefore: group ? (p.groups[group]?.kept ?? null) : null, existed: group ? Boolean(p.groups[group]) : false, delta: null,
-      nBefore: p.model.n, accBefore: p.model.acc, hitsBefore: p.model.hits || 0, missesBefore: p.model.misses || 0, entryBefore: group && p.groups[group] ? structuredClone(p.groups[group]) : null };
+      nBefore: p.model.n, accBefore: p.model.acc, hitsBefore: p.model.hits || 0, missesBefore: p.model.misses || 0, logBefore: structuredClone(p.model.log || []), entryBefore: group && p.groups[group] ? structuredClone(p.groups[group]) : null };
     if (group) {
       // "Behold" is a strong "not done yet" for the group as it looks right now.
       const s = await settings(), g = classify(await live(), s.rules, 'smart', s.urlRules).find(x => x.name === group);
@@ -260,6 +260,7 @@ async function handle(m) {
     if (u.nBefore != null) p.model.n = u.nBefore;
     if ('accBefore' in u) p.model.acc = u.accBefore;
     if ('hitsBefore' in u) { p.model.hits = u.hitsBefore; p.model.misses = u.missesBefore; }
+    if (u.logBefore) p.model.log = u.logBefore;
     if (u.group) {
       if (!u.existed) delete p.groups[u.group];
       else if (u.entryBefore) p.groups[u.group] = u.entryBefore;
@@ -272,10 +273,11 @@ async function handle(m) {
   if (m.type === 'UNDO') {
     const p = await loadPatterns(), names = new Set((m.groups || []).filter(x => typeof x === 'string'));
     // Take back the positive lesson from the close that was undone.
-    for (const { name, delta, hit, counted } of p.model.lastTrain) if (names.has(name)) {
+    for (const { name, delta, hit, counted, at } of p.model.lastTrain) if (names.has(name)) {
       untrain(p, delta);
       // An undone close wasn't a real decision: take it out of the score too.
       if (counted) { if (hit) p.model.hits = Math.max(0, (p.model.hits || 0) - 1); else p.model.misses = Math.max(0, (p.model.misses || 0) - 1); }
+      p.model.log = (p.model.log || []).filter(l => !(l.name === name && l.at === at));
     }
     p.model.lastTrain = [];
     for (const name of names) recordUndo(p, name);

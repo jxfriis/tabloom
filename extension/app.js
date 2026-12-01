@@ -409,8 +409,17 @@ function renderSettings() {
     bar.append(good, bad);
     const legend = el('div', 'score-legend');
     legend.append(el('span', 'hit', `${st.hits} rigtige`), el('span', 'miss', `${st.misses} forkerte`), el('span', '', `af ${plural(st.total, 'forudsigelse', 'forudsigelser')}`));
-    sc.replaceChildren(top, bar, legend);
-    sc.title = 'Rigtig = Tabloom troede du ville lukke (≥ 50 %), og du lukkede – eller troede du ville beholde, og du trykkede Behold. Fortrudte lukninger tælles ikke.';
+    // The whole card is a dropdown: click to see what it guessed right and wrong.
+    const head = el('button', 'score-head');
+    head.setAttribute('aria-expanded', String(scoreOpen));
+    head.title = 'Klik for at se, hvad Tabloom gættede rigtigt og forkert';
+    const chev = el('span', 'lt-chev'); chev.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>';
+    top.append(chev);
+    head.append(top, bar, legend);
+    head.onclick = () => { scoreOpen = !scoreOpen; renderSettings(); };
+    sc.replaceChildren(head);
+    sc.classList.toggle('open', scoreOpen);
+    if (scoreOpen) sc.append(renderScoreDetail(st));
   }
   const entries = Object.entries(data.patterns.groups || {})
     .filter(([, e]) => e.uses + e.closes + e.kept >= 1)
@@ -445,7 +454,59 @@ function renderSettings() {
 
 // Spider/radar chart: one axis per learned group (up to 8). The further out,
 // the more likely you are to close that group once it has rested a day.
-let learnedOpen = false;
+let learnedOpen = false, scoreOpen = false;
+
+// Overview of the scored guesses: split by what you did (Luk / Behold), then one
+// compact line per group with a strip of green/red dots (oldest → newest).
+function renderScoreDetail(st) {
+  const box = el('div', 'score-detail');
+  const log = st.log;
+  if (!log.length) { box.append(el('p', 'learned-empty', 'Detaljer gemmes fra nu af – luk eller behold noget, så dukker gættene op her.')); return box; }
+  const colorOf = new Map(groups.map(g => [g.name, g.color]));
+  const ago = at => formatAge(Date.now() - at) || 'nu';
+
+  const split = el('div', 'score-split');
+  for (const [label, title] of [[1, 'Når du lukkede'], [0, 'Når du beholdt']]) {
+    const part = log.filter(l => l.label === label), ok = part.filter(l => l.hit).length;
+    const tile = el('div', 'split-tile');
+    tile.append(el('small', '', title));
+    const nums = el('div', 'split-nums');
+    nums.append(el('span', 'hit', `✓ ${ok}`), el('span', 'miss', `✗ ${part.length - ok}`));
+    const mb = el('div', 'score-bar mini'), g = el('i', 'good'), b = el('i', 'bad');
+    g.style.width = part.length ? `${ok / part.length * 100}%` : '0'; b.style.width = part.length ? `${(part.length - ok) / part.length * 100}%` : '0';
+    mb.append(g, b);
+    tile.append(nums, mb);
+    tile.title = label ? 'Rigtigt = Tabloom gav ≥ 50 % for at du ville lukke' : 'Rigtigt = Tabloom gav under 50 % for at du ville lukke';
+    split.append(tile);
+  }
+  box.append(split);
+
+  // Per group: worst-guessed first, so you see where it's still learning.
+  const byGroup = new Map();
+  for (const l of log) { if (!byGroup.has(l.name)) byGroup.set(l.name, []); byGroup.get(l.name).push(l); }
+  const rows = [...byGroup].map(([name, ls]) => ({ name, ls: ls.slice().reverse(), ok: ls.filter(l => l.hit).length }))
+    .sort((a, b) => (b.ls.length - b.ok) - (a.ls.length - a.ok) || b.ls.length - a.ls.length).slice(0, 8);
+  const list = el('div', 'guess-list');
+  for (const r of rows) {
+    const row = el('div', 'guess-row');
+    row.style.setProperty('--color', `var(--${colorOf.get(r.name) || 'grey'})`);
+    const name = el('span', 'guess-name'); name.insertAdjacentHTML('afterbegin', iconSvg(r.name, 12)); name.append(displayName(r.name));
+    const dots = el('span', 'guess-dots');
+    for (const l of r.ls.slice(-12)) {
+      const d = el('i', l.hit ? 'hit' : 'miss');
+      d.title = `${l.label ? 'Du lukkede' : 'Du beholdt'} · Tabloom gættede ${Math.round(l.p * 100)} % for luk · ${l.hit ? 'rigtigt' : 'forkert'} · for ${ago(l.at)} siden`;
+      dots.append(d);
+    }
+    row.append(name, dots, el('span', 'guess-frac', `${r.ok}/${r.ls.length}`));
+    list.append(row);
+  }
+  box.append(list);
+  const more = byGroup.size > rows.length ? ` · ${byGroup.size - rows.length} grupper mere` : '';
+  box.append(el('p', 'guess-note', `Grøn = rigtigt gæt, rød = forkert. Hold musen over en prik for detaljer.${more}`));
+  if (st.total > log.length) box.append(el('p', 'guess-note', `${st.total - log.length} ældre gæt er talt med i procenten, men blev vurderet før detaljerne blev gemt.`));
+  return box;
+}
+
 function renderRadar(entries, colorOf) {
   const box = $('#radar');
   if (entries.length < 3) {

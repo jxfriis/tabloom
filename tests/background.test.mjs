@@ -73,3 +73,9 @@ test('your examples: one new SBI anvisning joins "Anvisninger", a new YouTube ta
  // …but the active tab alone never starts a new group.
  reset();store={settings:{autoMode:'now'}};tabs=[T(1,'https://github.com/a','x',{active:true}),T(2,'https://github.com/b','y')];
  await bg.autoGroup();assert.deepEqual(grouped,[]);});
+test('Fortryd removes the undone close from the guess log; Behold+Fortryd restores the log',async()=>{reset();const old=Date.now()-30*3600e3;tabs=[tab(1,'https://shop.example/a',{lastAccessed:old,title:'shopping'})];
+ await message({type:'CLOSE',ids:[1],accepted:['Shopping']});assert.equal(store.patterns.model.log.length,1);
+ await message({type:'UNDO',groups:['Shopping']});assert.equal(store.patterns.model.log.length,0);
+ tabs=[tab(2,'https://shop.example/b',{lastAccessed:old,title:'shopping'})];
+ await message({type:'KEEP',key:'group:Shopping',group:'Shopping'});assert.equal(store.patterns.model.log.length,1);
+ await message({type:'UNKEEP',key:'group:Shopping'});assert.equal(store.patterns.model.log.length,0);});

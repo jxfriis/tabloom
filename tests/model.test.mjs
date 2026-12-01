@@ -166,3 +166,11 @@ test('success rate counts real decisions only, and the counts add up', () => {
   trainGroup(p, grp('X', 600, start + 11 * D), 0, 0.1, start + 11 * D);   // weak signal
   assert.equal(modelStats(p).total, before, 'weak "untouched" signals are not scored');
 });
+
+test('every scored guess is logged (newest first, max 50) with what you did and what it guessed', () => {
+  const { p } = simulate(30);
+  const log = modelStats(p).log;
+  assert.equal(log.length, 50);
+  assert.ok(log[0].at >= log[49].at);
+  for (const l of log) { assert.ok(['Nyheder', 'GitHub'].includes(l.name)); assert.ok(l.label === 0 || l.label === 1); assert.equal(typeof l.hit, 'boolean'); assert.ok(l.p >= 0 && l.p <= 1); }
+});
