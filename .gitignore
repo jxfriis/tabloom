@@ -1,0 +1,11 @@
+# Local development notes – kept off GitHub by choice
+CLAUDE.md
+START-HER.md
+
+# Build output (the zip is uploaded as a release asset, not committed)
+dist/
+node_modules/
+.claude/
+
+# Cloudflare CLI cache (account info)
+.wrangler/

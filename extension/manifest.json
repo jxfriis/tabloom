@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Tabloom · Ro i dine faner",
+  "version": "1.3.0",
+  "description": "Gruppér dine faner intelligent. Afkryds og luk enkelte faner eller hele grupper direkte i popupen.",
+  "minimum_chrome_version": "121",
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "storage",
+    "alarms",
+    "favicon",
+    "system.memory"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Tabloom",
+    "default_popup": "index.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "options_page": "index.html",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}

@@ -1,0 +1,29 @@
+TABLOOM 1.3 — RO I DINE FANER
+
+INSTALLATION
+1. Pak ZIP-filen ud (højreklik → Udpak alle), og læg mappen et sted, hvor den kan blive.
+2. Åbn chrome://extensions, og slå Udviklertilstand til øverst til højre.
+3. Klik "Indlæs upakket", og vælg mappen med manifest.json.
+4. Fastgør Tabloom med puslespilsikonet i værktøjslinjen. Kræver Chrome 121+.
+
+OPDATERING
+Erstat mappens indhold med den nye ZIP, og klik ↻ Genindlæs på Tabloom i
+chrome://extensions. Det, Tabloom har lært om dine vaner, bevares.
+
+SÅDAN BRUGES DEN
+- Klik på ikonet for at åbne popupen. Den åbner aldrig af sig selv.
+- Forslag øverst: Luk lukker straks (Fortryd i 8 sekunder). Behold skjuler
+  forslaget i et døgn og lærer Tabloom, at du bruger gruppen (kan fortrydes).
+- Klik på et forslag eller en gruppe for at folde fanerne ud.
+- Hold musen nede og træk ned over rækker eller forslag for at markere mange.
+- Sortering "Smart" viser øverst det, du sandsynligvis vil lukke.
+- RAM-tallet ved titlen er et skøn over Chromes forbrug ud fra dine faner.
+- "Gruppér faner" laver rigtige Chrome-fanegrupper med navne og farver.
+
+PRIVATLIV
+Ingen server, konto eller sporing. Tabloom læser kun fanernes titler og
+adresser – aldrig sidernes indhold – og gemmer alt lokalt i Chrome.
+Lærte vaner kan slettes under tandhjulet → "Glem lærte vaner".
+Tilladelser: tabs og tabGroups (fanerne og grupper), storage (indstillinger
+og lærte vaner), alarms (automatisk gruppering), favicon (sidernes ikoner),
+system.memory (computerens RAM til RAM-visningen).
