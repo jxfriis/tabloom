@@ -255,6 +255,9 @@ export function predict(g, patterns, now = Date.now()) {
 // instead of shifting the shared weights that rank every other group.
 // Shared weights learn slowly (0.2 by default): a single close or keep is
 // mostly evidence about that one group, not about how you treat every group.
+// What you do with ONE group is the strongest evidence about that group: its own
+// bias learns twice as fast as before, so one or two closes clearly shift it.
+const GROUP_LR = 2;
 export function train(p, x, label, weight = 1, { globalScale = 0.2 } = {}) {
   const m = p.model ??= emptyModel();
   const pr = sigmoid(dot(m.w, x));
@@ -268,8 +271,8 @@ export function train(p, x, label, weight = 1, { globalScale = 0.2 } = {}) {
   if (globalScale > 0) m.n += weight;
   const lr = 0.3 / Math.sqrt(1 + m.n / 8);
   const g = (label - pr) * weight, before = { ...m.w };
-  for (const k in x) m.w[k] = (m.w[k] ?? PRIOR[k] ?? 0) + lr * g * x[k] * (k.startsWith('g:') ? 1 : globalScale);
-  for (const k in m.w) m.w[k] = clamp(m.w[k] - lr * 0.02 * (m.w[k] - (PRIOR[k] ?? 0)), k.startsWith('g:') ? -2.5 : -8, k.startsWith('g:') ? 2.5 : 8);
+  for (const k in x) m.w[k] = (m.w[k] ?? PRIOR[k] ?? 0) + lr * g * x[k] * (k.startsWith('g:') ? GROUP_LR : globalScale);
+  for (const k in m.w) m.w[k] = clamp(m.w[k] - lr * 0.02 * (m.w[k] - (PRIOR[k] ?? 0)), k.startsWith('g:') ? -3 : -8, k.startsWith('g:') ? 3 : 8);
   // Exact change, so Fortryd can take this lesson back precisely.
   const delta = {};
   for (const k in m.w) { const d = m.w[k] - (before[k] ?? PRIOR[k] ?? 0); if (d) delta[k] = d; }

@@ -22,7 +22,7 @@ export async function autoGroup() {
   const s = await settings();
   if (s.autoMode === 'off') return 0;
   const all = await live();
-  const { autoGrouped = [], leftAlone = [] } = await chrome.storage.local.get(['autoGrouped', 'leftAlone']);
+  const { autoGrouped = [], leftAlone = [], autoTitles = {} } = await chrome.storage.local.get(['autoGrouped', 'leftAlone', 'autoTitles']);
   const mine = new Set(autoGrouped), skip = new Set(leftAlone), alive = new Set(all.map(t => t.id));
   const NONE = chrome.tabGroups?.TAB_GROUP_ID_NONE ?? -1, gid = t => t.groupId ?? NONE;
   for (const t of all) if (mine.has(t.id) && gid(t) === NONE) { mine.delete(t.id); skip.add(t.id); }
@@ -31,8 +31,9 @@ export async function autoGroup() {
   for (const g of groups) for (const t of g.tabs) classOf.set(t.id, g);
 
   // What each existing Chrome group "is": its title, else the majority of its tabs.
-  const existing = new Map();
+  const existing = new Map(), titleOf = new Map();
   for (const cg of await chrome.tabGroups.query({})) {
+    titleOf.set(cg.id, String(cg.title || '').trim().toLowerCase());
     const members = all.filter(t => gid(t) === cg.id), votes = new Map();
     for (const t of members) { const n = classOf.get(t.id)?.name; if (n) votes.set(n, (votes.get(n) || 0) + 1); }
     const [top, n] = [...votes].sort((a, b) => b[1] - a[1])[0] || [];
@@ -44,8 +45,14 @@ export async function autoGroup() {
 
   const buckets = new Map();
   for (const t of all) {
-    if (gid(t) !== NONE || t.pinned || t.status === 'loading' || skip.has(t.id)) continue;
+    if (t.pinned || t.status === 'loading' || skip.has(t.id)) continue;
     const g = classOf.get(t.id); if (!g) continue;
+    // Repair: a tab *Tabloom* grouped earlier that now belongs elsewhere (e.g. OneNote
+    // once filed under "Cloud") may move. Tabs you grouped yourself are never touched.
+    // Only groups that still carry the name Tabloom gave them – a group you renamed is yours.
+    const made = String(autoTitles[gid(t)] || '').toLowerCase();
+    const misplaced = gid(t) !== NONE && mine.has(t.id) && made && made === titleOf.get(gid(t)) && made !== displayName(g.name).toLowerCase();
+    if (gid(t) !== NONE && !misplaced) continue;
     const key = t.windowId + '|' + g.name;
     // The tab you're looking at may slip into a group you already have (a new SBI
     // anvisning → "Anvisninger"), but is never used to start a brand-new group.
@@ -61,11 +68,14 @@ export async function autoGroup() {
       else if (ids.length >= 2) {
         const id = await chrome.tabs.group({ tabIds: ids });
         await chrome.tabGroups.update(id, { title: displayName(g.name), color: g.color, collapsed: false });
+        autoTitles[id] = displayName(g.name);
       } else continue;
     } catch { continue; }
     ids.forEach(id => mine.add(id)); moved += ids.length;
   }
-  await chrome.storage.local.set({ autoGrouped: [...mine].filter(id => alive.has(id)), leftAlone: [...skip].filter(id => alive.has(id)) });
+  const liveGroups = new Set(titleOf.keys());
+  for (const id of Object.keys(autoTitles)) if (!liveGroups.has(Number(id))) delete autoTitles[id];   // forget closed groups
+  await chrome.storage.local.set({ autoGrouped: [...mine].filter(id => alive.has(id)), leftAlone: [...skip].filter(id => alive.has(id)), autoTitles });
   return moved;
 }
 

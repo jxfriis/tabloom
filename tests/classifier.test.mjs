@@ -73,3 +73,23 @@ test('Danish news sites, study systems and cloud storage get the right groups', 
  assert.equal(name(1), 'Nyheder & samfund'); assert.equal(name(2), 'Nyheder & samfund');
  assert.equal(name(3), 'Studie & opgaver'); assert.equal(name(4), 'MEGA'); assert.equal(name(5), 'Dropbox');
 });
+
+test('screenshot regression: OneNote on SharePoint and on onenote.cloud.microsoft land in one "OneNote" group', () => {
+ const g = classify([
+  tab(1, 'https://erhvervsakademikbenhavn-my.sharepoint.com/personal/jujo1000_stud_ek_dk/_layouts/15/Doc.aspx?sourcedoc={74b855e2-77d9-4e59-a0b5-404ebbd5ce28}&action=edit&wd=target%28New%20Section%201.one%7C63cbc556-4674-41e5-a8f3-a00be1491bbf%2F%29', 'Opgave 5 Ændringer'),
+  tab(2, 'https://onenote.cloud.microsoft/notebooks?wdOrigin=APPHOME-WEB.DIRECT%2CAPPHOME-WEB.UNAUTH%2CAPPHOME-WEB.SHELL.SIGNIN', 'OneNote'),
+  tab(3, 'https://erhvervsakademikbenhavn-my.sharepoint.com/personal/x/Documents/Rapport.docx', 'Rapport.docx')]);
+ const name = id => g.find(x => x.tabs.some(t => t.id === id)).name;
+ assert.equal(name(1), 'OneNote'); assert.equal(name(2), 'OneNote');
+ assert.equal(name(3), 'OneDrive', 'ordinary files stay in OneDrive');
+ assert.ok(!g.some(x => x.name === 'Cloud'));
+});
+
+test('group names never come from generic host parts like cloud, app or my', () => {
+ assert.equal(displayName('onenote.cloud.microsoft'), 'OneNote');
+ assert.equal(displayName('timeedit.cloud.example'), 'Timeedit');
+ assert.equal(displayName('schoolname.app'), 'Schoolname');
+ assert.equal(displayName('kursus.my.example.dk'), 'Example');
+ const g = classify([tab(1, 'https://word.cloud.microsoft/x', 'Doc'), tab(2, 'https://excel.cloud.microsoft/y', 'Ark')]);
+ assert.deepEqual(g.map(x => x.name).sort(), ['Excel', 'Word']);
+});

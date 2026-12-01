@@ -456,54 +456,50 @@ function renderSettings() {
 // the more likely you are to close that group once it has rested a day.
 let learnedOpen = false, scoreOpen = false;
 
-// Overview of the scored guesses: split by what you did (Luk / Behold), then one
-// compact line per group with a strip of green/red dots (oldest → newest).
+// Plain-language feed of the scored guesses: one sentence per decision, newest
+// first – "Du lukkede GitHub · Tabloom troede, du ville beholde den (14 %)".
+let feedAll = false;
 function renderScoreDetail(st) {
   const box = el('div', 'score-detail');
   const log = st.log;
-  if (!log.length) { box.append(el('p', 'learned-empty', 'Detaljer gemmes fra nu af – luk eller behold noget, så dukker gættene op her.')); return box; }
+  if (!log.length) { box.append(el('p', 'learned-empty', 'Her kommer en linje for hver gang du lukker en gruppe eller trykker Behold – med hvad Tabloom troede, og om den havde ret.')); return box; }
   const colorOf = new Map(groups.map(g => [g.name, g.color]));
-  const ago = at => formatAge(Date.now() - at) || 'nu';
+  const ago = at => { const s = formatAge(Date.now() - at); return !s || s === 'nu' ? 'lige nu' : `for ${s} siden`; };
 
-  const split = el('div', 'score-split');
-  for (const [label, title] of [[1, 'Når du lukkede'], [0, 'Når du beholdt']]) {
-    const part = log.filter(l => l.label === label), ok = part.filter(l => l.hit).length;
-    const tile = el('div', 'split-tile');
-    tile.append(el('small', '', title));
-    const nums = el('div', 'split-nums');
-    nums.append(el('span', 'hit', `✓ ${ok}`), el('span', 'miss', `✗ ${part.length - ok}`));
-    const mb = el('div', 'score-bar mini'), g = el('i', 'good'), b = el('i', 'bad');
-    g.style.width = part.length ? `${ok / part.length * 100}%` : '0'; b.style.width = part.length ? `${(part.length - ok) / part.length * 100}%` : '0';
-    mb.append(g, b);
-    tile.append(nums, mb);
-    tile.title = label ? 'Rigtigt = Tabloom gav ≥ 50 % for at du ville lukke' : 'Rigtigt = Tabloom gav under 50 % for at du ville lukke';
-    split.append(tile);
+  // One short summary sentence per kind of decision.
+  const sum = el('div', 'feed-sum');
+  for (const [label, verb] of [[1, 'lukkede'], [0, 'beholdt']]) {
+    const part = log.filter(l => l.label === label);
+    if (!part.length) continue;
+    const ok = part.filter(l => l.hit).length;
+    const line = el('p', '');
+    line.append(`Da du ${verb} en gruppe, havde Tabloom ret `, el('b', ok === part.length ? 'hit' : ok ? '' : 'miss', `${ok} af ${part.length}`), ` ${part.length === 1 ? 'gang' : 'gange'}.`);
+    sum.append(line);
   }
-  box.append(split);
+  box.append(sum);
 
-  // Per group: worst-guessed first, so you see where it's still learning.
-  const byGroup = new Map();
-  for (const l of log) { if (!byGroup.has(l.name)) byGroup.set(l.name, []); byGroup.get(l.name).push(l); }
-  const rows = [...byGroup].map(([name, ls]) => ({ name, ls: ls.slice().reverse(), ok: ls.filter(l => l.hit).length }))
-    .sort((a, b) => (b.ls.length - b.ok) - (a.ls.length - a.ok) || b.ls.length - a.ls.length).slice(0, 8);
-  const list = el('div', 'guess-list');
-  for (const r of rows) {
-    const row = el('div', 'guess-row');
-    row.style.setProperty('--color', `var(--${colorOf.get(r.name) || 'grey'})`);
-    const name = el('span', 'guess-name'); name.insertAdjacentHTML('afterbegin', iconSvg(r.name, 12)); name.append(displayName(r.name));
-    const dots = el('span', 'guess-dots');
-    for (const l of r.ls.slice(-12)) {
-      const d = el('i', l.hit ? 'hit' : 'miss');
-      d.title = `${l.label ? 'Du lukkede' : 'Du beholdt'} · Tabloom gættede ${Math.round(l.p * 100)} % for luk · ${l.hit ? 'rigtigt' : 'forkert'} · for ${ago(l.at)} siden`;
-      dots.append(d);
-    }
-    row.append(name, dots, el('span', 'guess-frac', `${r.ok}/${r.ls.length}`));
-    list.append(row);
+  const feed = el('div', 'feed');
+  for (const l of (feedAll ? log : log.slice(0, 6))) {
+    const row = el('div', `feed-row ${l.hit ? 'hit' : 'miss'}`);
+    row.style.setProperty('--color', `var(--${colorOf.get(l.name) || 'grey'})`);
+    const mark = el('span', 'feed-mark', l.hit ? '✓' : '✗');
+    const text = el('div', 'feed-text');
+    const what = el('p', 'feed-what');
+    const name = el('b', 'feed-name'); name.insertAdjacentHTML('afterbegin', iconSvg(l.name, 11)); name.append(displayName(l.name));
+    what.append(l.label ? 'Du lukkede ' : 'Du beholdt ', name);
+    const pct = Math.round(l.p * 100), thought = l.p >= 0.5 ? 'lukke' : 'beholde';
+    const why = el('p', 'feed-why', `Tabloom troede, du ville ${thought} den (${pct} % for luk) · ${l.hit ? 'rigtigt' : 'forkert'} · ${ago(l.at)}`);
+    text.append(what, why);
+    row.append(mark, text);
+    feed.append(row);
   }
-  box.append(list);
-  const more = byGroup.size > rows.length ? ` · ${byGroup.size - rows.length} grupper mere` : '';
-  box.append(el('p', 'guess-note', `Grøn = rigtigt gæt, rød = forkert. Hold musen over en prik for detaljer.${more}`));
-  if (st.total > log.length) box.append(el('p', 'guess-note', `${st.total - log.length} ældre gæt er talt med i procenten, men blev vurderet før detaljerne blev gemt.`));
+  box.append(feed);
+  if (log.length > 6) {
+    const more = el('button', 'text feed-more', feedAll ? 'Vis færre' : `Vis alle ${log.length}`);
+    more.onclick = e => { e.stopPropagation(); feedAll = !feedAll; renderSettings(); };
+    box.append(more);
+  }
+  box.append(el('p', 'guess-note', 'Tabloom lærer af de forkerte gæt – næste gang vægter den det, du gjorde.' + (st.total > log.length ? ` (${st.total - log.length} ældre gæt tæller med i procenten, men uden detaljer.)` : '')));
   return box;
 }
 

@@ -19,7 +19,8 @@ export function cleanTitle(title,domain){
  const kept=parts.filter(p=>!isSite(p));
  return kept.length?kept.join(' – '):t;
 }
-const BRANDS={'github.com':'GitHub','youtube.com':'YouTube','youtu.be':'YouTube','stackoverflow.com':'Stack Overflow','google.com':'Google','notion.so':'Notion','figma.com':'Figma','linkedin.com':'LinkedIn','reddit.com':'Reddit','dr.dk':'DR','tv2.dk':'TV 2','ditur.dk':'Ditur','traeinfo.dk':'TRÆinfo','anvisninger.dk':'Anvisninger','onedrive.live.com':'OneDrive'};
+const GENERIC=new Set(['cloud','app','apps','web','www','my','m','mobile','online','portal','login','live','office','co','com','net','org','site','pages','home']);
+const BRANDS={'onenote.cloud.microsoft':'OneNote','onenote.com':'OneNote','github.com':'GitHub','youtube.com':'YouTube','youtu.be':'YouTube','stackoverflow.com':'Stack Overflow','google.com':'Google','notion.so':'Notion','figma.com':'Figma','linkedin.com':'LinkedIn','reddit.com':'Reddit','dr.dk':'DR','tv2.dk':'TV 2','ditur.dk':'Ditur','traeinfo.dk':'TRÆinfo','anvisninger.dk':'Anvisninger','onedrive.live.com':'OneDrive'};
 export function displayName(value){
  let s=String(value||'').trim().replace(/^https?:\/\//i,'').replace(/^www\./i,'');
  // Local dev servers and bare IPs never become raw group names.
@@ -27,16 +28,34 @@ export function displayName(value){
  if(/^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/.*)?$/.test(s))return 'Lokalt netværk';
  if(/^[\w.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(s)){
   const h=s.split('/')[0].toLowerCase();for(const[d,name]of Object.entries(BRANDS))if(domainIs(h,d))return name;
-  const bits=h.split('.');s=bits[Math.max(0,bits.length-2)].replace(/[-_]+/g,' ');
+  // Use the most specific meaningful label: "onenote.cloud.microsoft" → "Onenote",
+  // never generic parts like "cloud", "app", "web" or "my".
+  const bits=h.split('.').slice(0,-1).filter(b=>b&&b!=='www');
+  let pick=bits[bits.length-1]||h;
+  for(let i=bits.length-1;i>=0&&GENERIC.has(bits[i]);i--)pick=bits[i-1]||pick;
+  if(GENERIC.has(pick))pick=bits.find(b=>!GENERIC.has(b))||pick;
+  s=pick.replace(/[-_]+/g,' ');
  }
  return cap(s.slice(0,60))||'Andre faner';
+}
+// OneNote notebooks live on SharePoint/OneDrive as Doc.aspx?…wd=target(Section.one|…)
+// or …/Notebooks/…; recognise them by the .one file or "OneNote" in the address/title.
+const OFFICE_HOSTS=['sharepoint.com','onedrive.live.com','1drv.ms','officeapps.live.com','onedrive.com'];
+function isOneNoteDoc(domain,url,title){
+ if(!OFFICE_HOSTS.some(d=>domainIs(domain,d)))return false;
+ let u=String(url||'');try{u=decodeURIComponent(u);}catch{}
+ return /\.one(?![a-z0-9])/i.test(u)||/onenote|\/notebooks\//i.test(u)||/\bonenote\b/i.test(String(title||''));
 }
 // Stable platform identities outrank document subject and manual page overrides.
 const PLATFORMS=[
  ['YouTube','red',['youtube.com','youtu.be','youtube-nocookie.com']],
+ // Microsoft 365 apps get their own groups; plain files on SharePoint/OneDrive stay "OneDrive".
+ ['OneNote','purple',['onenote.cloud.microsoft','onenote.com','onenote.officeapps.live.com']],
+ ['Word','blue',['word.cloud.microsoft']],['Excel','green',['excel.cloud.microsoft']],['PowerPoint','orange',['powerpoint.cloud.microsoft']],
+ ['Microsoft 365','blue',['m365.cloud.microsoft','microsoft365.com','office.com']],
  ['OneDrive','blue',['onedrive.com','onedrive.live.com','1drv.ms','sharepoint.com']],
  ['Google Drev','blue',['drive.google.com','docs.google.com','sheets.google.com','slides.google.com']],
- ['Gmail','red',['mail.google.com']],['Outlook','blue',['outlook.live.com','outlook.office.com','outlook.office365.com']],
+ ['Gmail','red',['mail.google.com']],['Outlook','blue',['outlook.live.com','outlook.office.com','outlook.office365.com','outlook.cloud.microsoft']],
  ['Notion','grey',['notion.so','notion.site']],['GitHub','purple',['github.com']],['Figma','purple',['figma.com']],
  ['ChatGPT','green',['chatgpt.com','chat.openai.com']],['Netflix','red',['netflix.com']],['Spotify','green',['spotify.com']],
  ['LinkedIn','blue',['linkedin.com']],['Reddit','orange',['reddit.com']],['Facebook','blue',['facebook.com']],
@@ -44,7 +63,7 @@ const PLATFORMS=[
  // Tools and apps you keep returning to (AI assistants, chat, calendars, design).
  ['Gemini','blue',['gemini.google.com','aistudio.google.com']],['Claude','orange',['claude.ai']],['Perplexity','cyan',['perplexity.ai']],
  ['Copilot','blue',['copilot.microsoft.com']],['Telegram','cyan',['web.telegram.org','telegram.org']],['WhatsApp','green',['web.whatsapp.com','whatsapp.com']],
- ['Messenger','blue',['messenger.com']],['X','grey',['x.com','twitter.com']],['Slack','purple',['slack.com']],['Microsoft Teams','purple',['teams.microsoft.com','teams.live.com']],
+ ['Messenger','blue',['messenger.com']],['X','grey',['x.com','twitter.com']],['Slack','purple',['slack.com']],['Microsoft Teams','purple',['teams.microsoft.com','teams.live.com','teams.cloud.microsoft']],
  ['Canva','cyan',['canva.com']],['Google Kalender','blue',['calendar.google.com']],['Google Maps','green',['maps.google.com']],
  ['MEGA','red',['mega.nz','mega.io']],['Dropbox','blue',['dropbox.com']]
 ];
@@ -79,7 +98,8 @@ export function classify(tabs,rules={},mode='smart',urlRules={}){
  for(const ws of docs)for(const w of new Set(ws))df.set(w,(df.get(w)||0)+1);
  const assigned=usable.map(t=>{
   const domain=host(t.url),title=t.title||'',path=pathOf(t),body=`${title} ${path}`.toLowerCase();
-  const platform=PLATFORMS.find(([, ,domains])=>domains.some(d=>domainIs(domain,d)));
+  // A OneNote notebook opened through SharePoint/OneDrive is OneNote, not a file in OneDrive.
+  const platform=(isOneNoteDoc(domain,t.url,title)&&PLATFORMS.find(p=>p[0]==='OneNote'))||PLATFORMS.find(([, ,domains])=>domains.some(d=>domainIs(domain,d)));
   if(platform)return {t,name:platform[0],color:platform[1],why:'Samme platform',fixed:true};
   const source=SOURCES.find(([, ,domains,pattern])=>domains.some(d=>domainIs(domain,d)||domain.includes(d.replaceAll('.','-')+'.'))||pattern?.test(body));
   if(source)return {t,name:source[0],color:source[1],why:source[0]==='Anvisninger'?'Anvisninger · web og PDF':'Faglig kilde eller dokumenttitel',fixed:true};

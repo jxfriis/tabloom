@@ -79,3 +79,10 @@ test('Fortryd removes the undone close from the guess log; Behold+Fortryd restor
  tabs=[tab(2,'https://shop.example/b',{lastAccessed:old,title:'shopping'})];
  await message({type:'KEEP',key:'group:Shopping',group:'Shopping'});assert.equal(store.patterns.model.log.length,1);
  await message({type:'UNKEEP',key:'group:Shopping'});assert.equal(store.patterns.model.log.length,0);});
+test('repair: tabs Tabloom itself filed wrongly (OneNote under "Cloud") move to the right group; your own groups stay',async()=>{reset();store={settings:{autoMode:'now'},autoGrouped:[1,2,4],autoTitles:{31:'Cloud',32:'OneDrive',34:'YouTube'}};
+ chromeGroups=[{id:31,windowId:1,title:'Cloud'},{id:32,windowId:1,title:'OneDrive'},{id:33,windowId:1,title:'Mine noter'}];
+ tabs=[T(1,'https://onenote.cloud.microsoft/notebooks','OneNote',{groupId:31}),T(2,'https://x-my.sharepoint.com/_layouts/15/Doc.aspx?wd=target%28New%20Section%201.one%7Cabc%29','Opgave 5',{groupId:32}),
+  T(3,'https://onenote.cloud.microsoft/n/2','OneNote 2',{groupId:33}),T(4,'https://youtube.com/watch?v=9','v',{groupId:35})];chromeGroups.push({id:35,windowId:1,title:'Musik'});
+ await bg.autoGroup();
+ assert.deepEqual(grouped,[{tabIds:[1,2]}],'both OneNote tabs Tabloom made are regrouped; tab 3 in your own group is not');
+ assert.equal(groupUpdates[0][1].title,'OneNote');});

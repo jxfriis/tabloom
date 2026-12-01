@@ -51,6 +51,7 @@ const EXACT = {
   'Læring & research': 'book', 'Mad & hverdag': 'cup', 'Lokal udvikling': 'terminal', 'Lokalt netværk': 'wifi',
   'Dubletter': 'copy', 'Glemte faner': 'clock', 'Google': 'search', 'Stack Overflow': 'code', 'TRÆinfo': 'tree',
   'Ditur': 'watch', 'DR': 'news', 'TV 2': 'tv',
+  'OneNote': 'book', 'Word': 'doc', 'Excel': 'chart', 'PowerPoint': 'tv', 'Microsoft 365': 'folder',
   'Gemini': 'sparkle', 'Claude': 'sparkle', 'Perplexity': 'sparkle', 'Copilot': 'sparkle', 'Telegram': 'chat', 'WhatsApp': 'chat',
   'Messenger': 'chat', 'X': 'chat', 'Slack': 'chat', 'Microsoft Teams': 'briefcase', 'Canva': 'brush', 'Google Kalender': 'calendar', 'Google Maps': 'pin'
 };
