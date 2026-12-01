@@ -51,3 +51,11 @@ test('manifest asks for system.memory (user-approved) and nothing for history', 
   assert.ok(m.permissions.includes('system.memory'));
   assert.ok(!m.permissions.includes('history') && !(m.optional_permissions || []).includes('history'));
 });
+
+test('a fixed key gives Tabloom the same extension ID on every computer (needed for sync)', async () => {
+  const crypto = await import('node:crypto');
+  const m = JSON.parse(fs.readFileSync(new URL('../extension/manifest.json', import.meta.url)));
+  assert.ok(m.key, 'manifest has a key');
+  const id = [...crypto.createHash('sha256').update(Buffer.from(m.key, 'base64')).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('');
+  assert.equal(id, 'ofpdmjmjimfbglfjdpihdhlejhaalafl');
+});

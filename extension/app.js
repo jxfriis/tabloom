@@ -389,6 +389,16 @@ async function reopen(tabs) {
 }
 
 function renderSettings() {
+  // Sync between computers: per-computer choice + a short status line.
+  const sm = data.settings.syncMode === 'sync' ? 0 : 1;
+  $('#sync-mode').style.setProperty('--i', sm);
+  $('#sync-mode').querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-checked', String(n === sm)));
+  const si = data.sync || {};
+  $('#sync-status').textContent = sm
+    ? 'Denne computer lærer for sig selv.'
+    : !si.available ? 'Chrome-synk er ikke tilgængelig her – det gemmes kun lokalt.'
+    : si.at ? `Sidst synkroniseret for ${formatAge(Date.now() - si.at) || 'et øjeblik'} siden · ${Math.max(1, Math.round(si.bytes / 1024))} KB af 100 KB. Kræver at Chrome er logget ind med synkronisering slået til.`
+    : 'Venter på første synkronisering. Kræver at Chrome er logget ind med synkronisering slået til.';
   const modes = ['off', 'now', '30', '60'], mi = Math.max(0, modes.indexOf(data.settings.autoMode || 'off'));
   $('#auto-mode').style.setProperty('--i', mi);
   $('#auto-mode').querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-checked', String(n === mi)));
@@ -569,6 +579,11 @@ $('#close-selected').onclick = () => {
   closeIds([...selected], accepted);
 };
 $('#group-all').onclick = () => act(async () => { await send('GROUP', { groups }); toast(`${plural(groups.length, 'gruppe', 'grupper')} opdateret i Chrome.`); await load(); });
+$('#sync-mode').querySelectorAll('button').forEach(b => b.onclick = () => act(async () => {
+  await send('SETTINGS', { patch: { syncMode: b.dataset.sync } });
+  await load();
+  toast(b.dataset.sync === 'sync' ? 'Synkroniseret – deles med dine andre computere.' : 'Kun denne computer.');
+}));
 $('#suggest').onchange = () => act(async () => { await send('SETTINGS', { patch: { suggest: $('#suggest').checked } }); await load(); });
 $('#auto-mode').querySelectorAll('button').forEach(b => b.onclick = () => act(async () => {
   await send('SETTINGS', { patch: { autoMode: b.dataset.auto } });

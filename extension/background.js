@@ -1,4 +1,5 @@
 import { classify, eligible, displayName } from './classifier.js';
+import { buildSnapshot, readSnapshot, mergeSnapshot, snapshotBytes, SYNC_PREFIX } from './sync.js';
 import { normalizePatterns, recordUse, recordClose, recordKeep, recordUndo, recordHistory, clearHistory, prune, lastUsed, emptyPatterns, untrain, trainGroup, recommend } from './patterns.js';
 
 let queue = Promise.resolve();
@@ -9,7 +10,8 @@ async function settings() {
   // autoMode: 'off' | 'now' (shortly after a tab loads) | '30' | '60' (minutes).
   // Older installs only had the boolean `auto`, which meant "now".
   const autoMode = ['off', 'now', '30', '60'].includes(s.autoMode) ? s.autoMode : (s.auto ? 'now' : 'off');
-  return { mode: 'smart', auto: autoMode !== 'off', autoMode, suggest: s.suggest !== false, rules: s.rules || {}, urlRules: s.urlRules || {} };
+  // syncMode is per computer: 'sync' shares learning via your Google account, 'local' keeps it here.
+  return { mode: 'smart', auto: autoMode !== 'off', autoMode, suggest: s.suggest !== false, rules: s.rules || {}, urlRules: s.urlRules || {}, syncMode: s.syncMode === 'sync' ? 'sync' : 'local' };
 }
 
 // ───────── Automatic grouping: only new, ungrouped tabs ─────────
@@ -90,7 +92,44 @@ async function syncAutoAlarm() {
 async function allTabs() { return chrome.tabs.query({ windowType: 'normal' }); }
 async function live() { return (await allTabs()).filter(eligible); }
 async function loadPatterns() { const { patterns } = await chrome.storage.local.get('patterns'); return normalizePatterns(patterns); }
-async function savePatterns(p) { await chrome.storage.local.set({ patterns: prune(p) }); }
+async function savePatterns(p) { await chrome.storage.local.set({ patterns: prune(p) }); await markDirty(); }
+
+// ───────── Sync between your computers (optional) ─────────
+async function deviceId() {
+  let { deviceId: id } = await chrome.storage.local.get('deviceId');
+  if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); await chrome.storage.local.set({ deviceId: id }); }
+  return id;
+}
+// Something changed here: send it shortly (batched, well inside Chrome's write limits).
+async function markDirty() {
+  if ((await settings()).syncMode !== 'sync') return;
+  await chrome.storage.local.set({ syncDirty: true });
+  chrome.alarms.create('syncpush', { delayInMinutes: 0.5 });
+}
+export async function pushSync() {
+  const s = await settings();
+  if (s.syncMode !== 'sync' || !chrome.storage.sync) return false;
+  const snap = buildSnapshot(await loadPatterns(), s, await deviceId());
+  const old = await chrome.storage.sync.get(null);
+  const stale = Object.keys(old).filter(k => k.startsWith(SYNC_PREFIX) && !(k in snap));
+  if (stale.length) await chrome.storage.sync.remove(stale);
+  await chrome.storage.sync.set(snap);
+  await chrome.storage.local.set({ syncDirty: false, syncAt: Date.now(), syncBytes: snapshotBytes(snap) });
+  return true;
+}
+export async function pullSync() {
+  const s = await settings();
+  if (s.syncMode !== 'sync' || !chrome.storage.sync) return false;
+  const snap = readSnapshot(await chrome.storage.sync.get(null));
+  if (!snap || snap.meta.deviceId === await deviceId()) return false;
+  const { syncDirty = false } = await chrome.storage.local.get('syncDirty');
+  const merged = mergeSnapshot(await loadPatterns(), s, snap, { dirty: syncDirty });
+  if (!merged.changed) return false;
+  // Written directly (not via savePatterns) so a pull doesn't bounce straight back.
+  await chrome.storage.local.set({ patterns: prune(normalizePatterns(merged.patterns)), settings: merged.settings, syncAt: Date.now() });
+  cache.at = 0;
+  return true;
+}
 
 // Tab → group cache, so closes made outside Tabloom (Ctrl+W, ×) can be learned.
 let cache = { at: 0, map: new Map() };
@@ -221,7 +260,8 @@ async function handle(m) {
     serial(() => syncHistory()).catch(() => {});
     // Every tab (incl. chrome:// and sleeping ones) for the RAM estimate.
     const memTabs = tabs.map(t => ({ url: t.url || '', discarded: Boolean(t.discarded), audible: Boolean(t.audible) }));
-    return { settings: await settings(), tabs: tabs.filter(eligible), windowTabs, memTabs, patterns: await loadPatterns(), history: await hasHistory() };
+    const { syncAt = 0, syncBytes = 0 } = await chrome.storage.local.get(['syncAt', 'syncBytes']);
+    return { settings: await settings(), tabs: tabs.filter(eligible), windowTabs, memTabs, patterns: await loadPatterns(), history: await hasHistory(), sync: { at: syncAt, bytes: syncBytes, available: Boolean(chrome.storage.sync) } };
   }
   if (m.type === 'HISTORY_SYNC') return syncHistory(true);
   if (m.type === 'HISTORY_CLEAR') {
@@ -235,6 +275,8 @@ async function handle(m) {
     await chrome.storage.local.set({ settings: next }); cache.at = 0;
     await syncAutoAlarm();
     if (m.patch?.autoMode && m.patch.autoMode !== 'off') await autoGroup();   // tidy new tabs right away
+    if (m.patch?.syncMode === 'sync') { await pullSync(); await pushSync(); }   // join: take what the other PC knows, then share ours
+    else if (!('syncMode' in (m.patch || {}))) await markDirty();
     return true;
   }
   if (m.type === 'GROUP') { await groupTabs(m.groups); return true; }
@@ -354,3 +396,10 @@ serial(() => syncAutoAlarm()).catch(() => {});
 // Suggestions appear as tabs go idle, so re-check every 10 minutes (and after tab changes).
 chrome.alarms.create('badge', { periodInMinutes: 10 });
 serial(() => updateBadge()).catch(() => {});
+
+// Another computer shared something: merge it in.
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === 'sync' && changes[SYNC_PREFIX + 'meta']) serial(() => pullSync()).catch(() => {});
+});
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'syncpush') serial(() => pushSync()).catch(() => {}); });
+serial(() => pullSync()).catch(() => {});

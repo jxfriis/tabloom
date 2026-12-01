@@ -105,8 +105,18 @@
       <button class="secondary">Tilføj</button>
     </form>
     <div id="rules"></div>
-    <p class="hint privacy">Alt analyseres og gemmes lokalt i Chrome. Ingen server, konto eller API-nøgle.</p>
-    <span class="version">Tabloom 1.3</span>
+    <h2>Synkronisering</h2>
+    <div class="setting stacked">
+      <span><strong>Dine computere</strong><small>Synkroniseret: dine valg, det Tabloom har lært, og dine indstillinger deles via din Google-konto (Chrome-synk), så den gætter ens på fx din stationære og bærbare. Kun denne computer: hver computer lærer for sig.</small></span>
+      <div id="sync-mode" class="seg sync-seg" role="radiogroup" aria-label="Synkronisering">
+        <span class="seg-thumb" aria-hidden="true"></span>
+        <button data-sync="sync" role="radio">Synkroniseret</button>
+        <button data-sync="local" role="radio">Kun denne computer</button>
+      </div>
+      <small id="sync-status" class="sync-status"></small>
+    </div>
+    <p class="hint privacy">Alt analyseres og gemmes i din egen Chrome – ved synkronisering via din egen Google-konto. Ingen server, konto eller API-nøgle hos Tabloom.</p>
+    <span class="version">Tabloom 1.4</span>
   </section>
 
   <footer id="footer">

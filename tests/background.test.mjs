@@ -1,11 +1,11 @@
 import test from'node:test';import assert from'node:assert/strict';
 const event=()=>({listeners:[],addListener(fn){this.listeners.push(fn);}});
-let store={},tabs=[],removed=[],grouped=[],chromeGroups=[],groupUpdates=[],badge=null,badgeColor=null;
-globalThis.chrome={storage:{local:{async get(){return structuredClone(store);},async set(v){Object.assign(store,structuredClone(v));},async remove(keys){for(const k of keys)delete store[k];}}},tabs:{async query(){return structuredClone(tabs);},async remove(id){const list=[id].flat();if(list.some(x=>!tabs.some(t=>t.id===x)))throw Error('No tab with id');for(const x of list){removed.push(x);tabs=tabs.filter(t=>t.id!==x);}},async group(g){grouped.push(g);const id=g.groupId??100+grouped.length;for(const t of tabs)if(g.tabIds.includes(t.id))t.groupId=id;if(g.groupId==null)chromeGroups.push({id,windowId:tabs.find(t=>g.tabIds.includes(t.id))?.windowId??1,title:''});return id;},onCreated:event(),onUpdated:event(),onRemoved:event(),onActivated:event()},tabGroups:{TAB_GROUP_ID_NONE:-1,async update(id,p){groupUpdates.push([id,p]);const g=chromeGroups.find(x=>x.id===id);if(g&&p.title)g.title=p.title;},async query(){return structuredClone(chromeGroups);}},action:{async setBadgeText(o){badge=o.text;},async setBadgeBackgroundColor(o){badgeColor=o.color;},async setBadgeTextColor(){},async setTitle(){}},runtime:{onMessage:event(),onInstalled:event()},alarms:{create(){},async get(){},async clear(){},onAlarm:event()}};
+let syncStore={},store={},tabs=[],removed=[],grouped=[],chromeGroups=[],groupUpdates=[],badge=null,badgeColor=null;
+globalThis.chrome={storage:{onChanged:event(),sync:{async get(){return structuredClone(syncStore);},async set(v){Object.assign(syncStore,structuredClone(v));},async remove(keys){for(const k of [keys].flat())delete syncStore[k];}},local:{async get(){return structuredClone(store);},async set(v){Object.assign(store,structuredClone(v));},async remove(keys){for(const k of keys)delete store[k];}}},tabs:{async query(){return structuredClone(tabs);},async remove(id){const list=[id].flat();if(list.some(x=>!tabs.some(t=>t.id===x)))throw Error('No tab with id');for(const x of list){removed.push(x);tabs=tabs.filter(t=>t.id!==x);}},async group(g){grouped.push(g);const id=g.groupId??100+grouped.length;for(const t of tabs)if(g.tabIds.includes(t.id))t.groupId=id;if(g.groupId==null)chromeGroups.push({id,windowId:tabs.find(t=>g.tabIds.includes(t.id))?.windowId??1,title:''});return id;},onCreated:event(),onUpdated:event(),onRemoved:event(),onActivated:event()},tabGroups:{TAB_GROUP_ID_NONE:-1,async update(id,p){groupUpdates.push([id,p]);const g=chromeGroups.find(x=>x.id===id);if(g&&p.title)g.title=p.title;},async query(){return structuredClone(chromeGroups);}},action:{async setBadgeText(o){badge=o.text;},async setBadgeBackgroundColor(o){badgeColor=o.color;},async setBadgeTextColor(){},async setTitle(){}},runtime:{onMessage:event(),onInstalled:event()},alarms:{create(){},async get(){},async clear(){},onAlarm:event()}};
 const bg=await import('../extension/background.js');
 const message=m=>new Promise(resolve=>chrome.runtime.onMessage.listeners[0](m,{},resolve));
 const tab=(id,url,extra={})=>({id,url,title:'Test',windowId:1,...extra});
-function reset(){store={};tabs=[];removed=[];grouped=[];chromeGroups=[];groupUpdates=[];}
+function reset(){syncStore={};store={};tabs=[];removed=[];grouped=[];chromeGroups=[];groupUpdates=[];}
 test('close acts only on selected live web tabs; leaves every other tab alone',async()=>{
  reset();tabs=[tab(1,'https://youtube.com/1'),tab(2,'https://youtube.com/2'),tab(3,'https://example.com')];const r=await message({type:'CLOSE',ids:[2]});assert.equal(r.ok,true);assert.equal(r.data.closed,1);assert.deepEqual(removed,[2]);assert.deepEqual(tabs.map(t=>t.id),[1,3]);
 });
@@ -15,7 +15,7 @@ test('close ignores duplicates, stale IDs, strings, internal and incognito tabs'
 test('empty selection never closes anything',async()=>{reset();tabs=[tab(1,'https://example.com')];const r=await message({type:'CLOSE',ids:[]});assert.equal(r.data.closed,0);assert.deepEqual(removed,[]);});
 test('pinned tab only closes when explicitly selected',async()=>{reset();tabs=[tab(1,'https://example.com',{pinned:true}),tab(2,'https://other.example')];await message({type:'CLOSE',ids:[2]});assert.ok(tabs.some(t=>t.id===1));await message({type:'CLOSE',ids:[1]});assert.deepEqual(removed,[2,1]);});
 test('grouping preserves pinned tabs and uses current window IDs',async()=>{reset();tabs=[tab(1,'https://example.com',{pinned:true}),tab(2,'https://other.example',{windowId:2})];await message({type:'GROUP',groups:[{name:'Test',color:'blue',tabs:[{id:1,windowId:9},{id:2,windowId:9}]}]});assert.deepEqual(grouped,[{tabIds:[2]}]);});
-test('update removes old session state while preserving classification rules',async()=>{reset();store={settings:{startup:true,auto:true,rules:{'example.com':'Test'}},session:{},previous:{},plan:{},awaitingWindow:true};await chrome.runtime.onInstalled.listeners[0]();assert.deepEqual(store,{settings:{mode:'smart',auto:true,autoMode:'now',suggest:true,rules:{'example.com':'Test'},urlRules:{}}});});
+test('update removes old session state while preserving classification rules',async()=>{reset();store={settings:{startup:true,auto:true,rules:{'example.com':'Test'}},session:{},previous:{},plan:{},awaitingWindow:true};await chrome.runtime.onInstalled.listeners[0]();assert.deepEqual(store,{settings:{mode:'smart',auto:true,autoMode:'now',suggest:true,rules:{'example.com':'Test'},urlRules:{},syncMode:'local'}});});
 test('removed session actions cannot close windows or restore tabs',async()=>{reset();for(const type of ['FINISH','RESTORE','SAVE','DISMISS'])assert.equal((await message({type})).ok,false);assert.deepEqual(removed,[]);});
 
 
@@ -91,3 +91,15 @@ test('green badge shows the number of suggestions, and disappears when there are
  assert.equal(await bg.updateBadge(),2);assert.equal(badge,'2');assert.equal(badgeColor,'#5fb37d');
  tabs=[T(1,'https://github.com/a','x',{lastAccessed:Date.now()-60e3})];assert.equal(await bg.updateBadge(),0);assert.equal(badge,'');
  tabs=[T(1,'https://amazon.de/x','USB-C hub - shopping',{lastAccessed:Date.now()-30*H})];store={settings:{suggest:false}};assert.equal(await bg.updateBadge(),0);assert.equal(badge,'');});
+test('sync: choosing "Synkroniseret" shares this PC\x27s learning and merges what the other PC shared',async()=>{reset();
+ const {buildSnapshot}=await import('../extension/sync.js');const {emptyPatterns,recordClose}=await import('../extension/patterns.js');
+ const other=emptyPatterns();recordClose(other,'Shopping',{now:Date.now(),idleMin:60});other.model.hits=5;
+ syncStore=buildSnapshot(other,{suggest:true,autoMode:'60',rules:{},urlRules:{}},'laptop');
+ store={patterns:{groups:{GitHub:{uses:3,closes:0,accepted:0,kept:1,updated:Date.now(),lastUse:Date.now()}},snooze:{}}};
+ await message({type:'SETTINGS',patch:{syncMode:'sync'}});
+ assert.equal(store.settings.syncMode,'sync');assert.ok(store.patterns.groups.Shopping,'got the laptop\x27s group');assert.ok(store.patterns.groups.GitHub,'kept our own group');
+ assert.equal(store.settings.autoMode,'60','laptop settings arrive');assert.equal(store.patterns.model.hits,5);
+ assert.notEqual(syncStore.tb_meta.deviceId,'laptop','we pushed the merged state back');
+ assert.ok(syncStore.tb_g0.some(row=>row[0]==='GitHub'));
+ // Separate mode never touches sync.
+ syncStore={};await message({type:'SETTINGS',patch:{syncMode:'local'}});await bg.pushSync();assert.deepEqual(syncStore,{});});
