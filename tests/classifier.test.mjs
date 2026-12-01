@@ -93,3 +93,21 @@ test('group names never come from generic host parts like cloud, app or my', () 
  const g = classify([tab(1, 'https://word.cloud.microsoft/x', 'Doc'), tab(2, 'https://excel.cloud.microsoft/y', 'Ark')]);
  assert.deepEqual(g.map(x => x.name).sort(), ['Excel', 'Word']);
 });
+
+test('one address, several apps: the path decides (Jira vs Confluence, Google apps)', () => {
+ const g = classify([tab(1, 'https://firma.atlassian.net/browse/ABC-12', 'ABC-12'), tab(2, 'https://firma.atlassian.net/wiki/spaces/X', 'Side'),
+  tab(3, 'https://docs.google.com/forms/d/1/edit', 'Spørgeskema'), tab(4, 'https://docs.google.com/document/d/2', 'Noter'),
+  tab(5, 'https://classroom.google.com/c/1', 'Klasse'), tab(6, 'https://meet.google.com/abc', 'Møde'), tab(7, 'https://translate.google.com/', 'Oversæt')]);
+ const name = id => g.find(x => x.tabs.some(t => t.id === id)).name;
+ assert.equal(name(1), 'Jira'); assert.equal(name(2), 'Confluence');
+ assert.equal(name(3), 'Google Forms'); assert.equal(name(4), 'Google Drev');
+ assert.equal(name(5), 'Google Classroom'); assert.equal(name(6), 'Google Meet'); assert.equal(name(7), 'Google Oversæt');
+});
+
+test('shared hosting: each project gets its own readable name instead of the host', () => {
+ assert.equal(displayName('tabloom-app.pages.dev'), 'Tabloom app');
+ assert.equal(displayName('jxfriis.github.io'), 'Jxfriis');
+ assert.equal(displayName('my-shop.vercel.app'), 'My shop');
+ const g = classify([tab(1, 'https://alpha-tool.vercel.app/', 'Home'), tab(2, 'https://beta-site.vercel.app/', 'Home')]);
+ assert.deepEqual(g.map(x => x.name).sort(), ['Alpha tool', 'Beta site'], 'two vercel sites never merge into "Vercel"');
+});

@@ -20,6 +20,8 @@ export function cleanTitle(title,domain){
  return kept.length?kept.join(' – '):t;
 }
 const GENERIC=new Set(['cloud','app','apps','web','www','my','m','mobile','online','portal','login','live','office','co','com','net','org','site','pages','home']);
+// Domains where every subdomain is someone else's project.
+const HOSTED=['github.io','gitlab.io','vercel.app','netlify.app','pages.dev','workers.dev','web.app','firebaseapp.com','herokuapp.com','onrender.com','fly.dev','railway.app','surge.sh','glitch.me','repl.co','replit.app','wordpress.com','blogspot.com','substack.com','medium.com','wixsite.com','squarespace.com','webflow.io','framer.website','gitbook.io','readthedocs.io','carrd.co','super.site'];
 const BRANDS={'onenote.cloud.microsoft':'OneNote','onenote.com':'OneNote','github.com':'GitHub','youtube.com':'YouTube','youtu.be':'YouTube','stackoverflow.com':'Stack Overflow','google.com':'Google','notion.so':'Notion','figma.com':'Figma','linkedin.com':'LinkedIn','reddit.com':'Reddit','dr.dk':'DR','tv2.dk':'TV 2','ditur.dk':'Ditur','traeinfo.dk':'TRÆinfo','anvisninger.dk':'Anvisninger','onedrive.live.com':'OneDrive'};
 export function displayName(value){
  let s=String(value||'').trim().replace(/^https?:\/\//i,'').replace(/^www\./i,'');
@@ -28,6 +30,10 @@ export function displayName(value){
  if(/^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/.*)?$/.test(s))return 'Lokalt netværk';
  if(/^[\w.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(s)){
   const h=s.split('/')[0].toLowerCase();for(const[d,name]of Object.entries(BRANDS))if(domainIs(h,d))return name;
+  // Shared hosting: "tabloom-app.pages.dev" is the project "Tabloom app", not "Pages";
+  // two different vercel.app sites must never merge into one "Vercel" group.
+  const hosted=HOSTED.find(d=>h.endsWith('.'+d));
+  if(hosted){const sub=h.slice(0,-hosted.length-1).split('.').filter(b=>!GENERIC.has(b));if(sub.length)return cap(sub[sub.length-1].replace(/[-_]+/g,' ').slice(0,60));}
   // Use the most specific meaningful label: "onenote.cloud.microsoft" → "Onenote",
   // never generic parts like "cloud", "app", "web" or "my".
   const bits=h.split('.').slice(0,-1).filter(b=>b&&b!=='www');
@@ -45,6 +51,26 @@ function isOneNoteDoc(domain,url,title){
  if(!OFFICE_HOSTS.some(d=>domainIs(domain,d)))return false;
  let u=String(url||'');try{u=decodeURIComponent(u);}catch{}
  return /\.one(?![a-z0-9])/i.test(u)||/onenote|\/notebooks\//i.test(u)||/\bonenote\b/i.test(String(title||''));
+}
+// One address, several apps: the app is decided by the path (or file type), not the
+// host alone – the same mistake as OneNote-on-SharePoint, generalised.
+const APPS=[
+ ['OneNote','purple',(d,u,p,t)=>isOneNoteDoc(d,u,t)],
+ ['Jira','blue',(d,u,p)=>domainIs(d,'atlassian.net')&&/^\/(browse|jira|projects|issues|secure)\b/i.test(p)],
+ ['Confluence','blue',(d,u,p)=>domainIs(d,'atlassian.net')&&/^\/wiki\b/i.test(p)],
+ ['Google Forms','purple',(d,u,p)=>(domainIs(d,'docs.google.com')&&/^\/forms\b/.test(p))||domainIs(d,'forms.gle')],
+ ['Google Classroom','green',d=>domainIs(d,'classroom.google.com')],
+ ['Google Meet','green',d=>domainIs(d,'meet.google.com')],
+ ['Google Keep','yellow',d=>domainIs(d,'keep.google.com')],
+ ['Google Fotos','yellow',d=>domainIs(d,'photos.google.com')],
+ ['Google Oversæt','blue',d=>domainIs(d,'translate.google.com')||domainIs(d,'translate.google.dk')],
+ ['Google Scholar','blue',d=>domainIs(d,'scholar.google.com')||domainIs(d,'scholar.google.dk')],
+ ['iCloud','grey',d=>domainIs(d,'icloud.com')]
+];
+export function ownHost(domain){const d=HOSTED.find(x=>domain.endsWith('.'+x));return d?domain.slice(0,-d.length-1):domain;}
+function appOf(domain,url,title){
+ let path='';try{path=new URL(url).pathname;}catch{}
+ return APPS.find(([, ,test])=>test(domain,url,path,title))||null;
 }
 // Stable platform identities outrank document subject and manual page overrides.
 const PLATFORMS=[
@@ -99,14 +125,16 @@ export function classify(tabs,rules={},mode='smart',urlRules={}){
  const assigned=usable.map(t=>{
   const domain=host(t.url),title=t.title||'',path=pathOf(t),body=`${title} ${path}`.toLowerCase();
   // A OneNote notebook opened through SharePoint/OneDrive is OneNote, not a file in OneDrive.
-  const platform=(isOneNoteDoc(domain,t.url,title)&&PLATFORMS.find(p=>p[0]==='OneNote'))||PLATFORMS.find(([, ,domains])=>domains.some(d=>domainIs(domain,d)));
+  const platform=appOf(domain,t.url,title)||PLATFORMS.find(([, ,domains])=>domains.some(d=>domainIs(domain,d)));
   if(platform)return {t,name:platform[0],color:platform[1],why:'Samme platform',fixed:true};
   const source=SOURCES.find(([, ,domains,pattern])=>domains.some(d=>domainIs(domain,d)||domain.includes(d.replaceAll('.','-')+'.'))||pattern?.test(body));
   if(source)return {t,name:source[0],color:source[1],why:source[0]==='Anvisninger'?'Anvisninger · web og PDF':'Faglig kilde eller dokumenttitel',fixed:true};
   const manual=urlRules[t.url]||matchingRule(domain,rules);
   if(manual)return {t,name:displayName(manual),color:colorFor(manual),why:'Dit valg',fixed:true};
   if(mode==='domain')return {t,name:displayName(domain),color:colorFor(domain),why:'Samme website',fixed:true};
-  const scored=TOPICS.map(([name,color,keys])=>({name,color,score:keys.reduce((n,k)=>n+(contains(title.toLowerCase(),k)?4:0)+(contains(path.toLowerCase(),k)?1.5:0)+(contains(domain,k)?2:0),0)})).sort((a,b)=>b.score-a.score);
+  // A shared hosting suffix ('vercel.app', 'github.io') says nothing about the subject.
+  const hostWords=ownHost(domain);
+  const scored=TOPICS.map(([name,color,keys])=>({name,color,score:keys.reduce((n,k)=>n+(contains(title.toLowerCase(),k)?4:0)+(contains(path.toLowerCase(),k)?1.5:0)+(contains(hostWords,k)?2:0),0)})).sort((a,b)=>b.score-a.score);
   if(scored[0].score>=2)return {t,...scored[0],why:'Sidens titel og emne',fixed:false};
   return {t,name:null,color:'grey',why:'',fixed:false};
  });

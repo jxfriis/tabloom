@@ -1,5 +1,5 @@
 import { classify, eligible, displayName } from './classifier.js';
-import { normalizePatterns, recordUse, recordClose, recordKeep, recordUndo, recordHistory, clearHistory, prune, lastUsed, emptyPatterns, untrain, trainGroup } from './patterns.js';
+import { normalizePatterns, recordUse, recordClose, recordKeep, recordUndo, recordHistory, clearHistory, prune, lastUsed, emptyPatterns, untrain, trainGroup, recommend } from './patterns.js';
 
 let queue = Promise.resolve();
 function serial(fn) { const r = queue.then(fn); queue = r.catch(console.error); return r; }
@@ -297,8 +297,28 @@ async function handle(m) {
   throw Error('Ukendt handling');
 }
 
+// Green number on the toolbar icon – only while Tabloom has suggestions for you.
+export async function updateBadge() {
+  try {
+    const s = await settings();
+    let n = 0;
+    if (s.suggest) {
+      const groups = classify(await live(), s.rules, 'smart', s.urlRules);
+      n = recommend(groups, await loadPatterns()).length;
+    }
+    await chrome.action?.setBadgeText({ text: n ? String(n) : '' });
+    if (n) {
+      await chrome.action?.setBadgeBackgroundColor({ color: '#5fb37d' });
+      await chrome.action?.setBadgeTextColor?.({ color: '#0c1a10' });
+    }
+    await chrome.action?.setTitle?.({ title: n ? `Tabloom · ${n} ${n === 1 ? 'forslag' : 'forslag'} til oprydning` : 'Tabloom' });
+    return n;
+  } catch { return 0; }
+}
+
 chrome.runtime.onMessage.addListener((m, _sender, reply) => {
   serial(() => handle(m)).then(data => reply({ ok: true, data }), e => reply({ ok: false, error: e.message }));
+  if (m?.type !== 'GET') serial(() => updateBadge()).catch(() => {});
   return true;
 });
 chrome.runtime.onInstalled.addListener(() => serial(async () => {
@@ -328,5 +348,9 @@ chrome.alarms.onAlarm.addListener(a => {
     if ((await settings()).autoMode === 'now') await autoGroup();
   });
   if (a.name === 'autogroup') serial(() => autoGroup());
+  if (a.name === 'regroup' || a.name === 'badge') serial(() => updateBadge());
 });
 serial(() => syncAutoAlarm()).catch(() => {});
+// Suggestions appear as tabs go idle, so re-check every 10 minutes (and after tab changes).
+chrome.alarms.create('badge', { periodInMinutes: 10 });
+serial(() => updateBadge()).catch(() => {});
