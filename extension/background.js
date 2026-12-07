@@ -3,7 +3,31 @@ import { buildSnapshot, readSnapshot, mergeSnapshot, snapshotBytes, SYNC_PREFIX 
 import { normalizePatterns, recordUse, recordClose, recordKeep, recordUndo, recordHistory, clearHistory, prune, lastUsed, emptyPatterns, untrain, trainGroup, recommend } from './patterns.js';
 
 let queue = Promise.resolve();
-function serial(fn) { const r = queue.then(fn); queue = r.catch(console.error); return r; }
+// One task at a time – but never wait forever: a task that hangs (e.g. a Chrome call
+// that never answers) is given up after 10 s so the popup and everything else keep working.
+// Groups Tabloom itself creates or fills. Clean-up mode must never delete these
+// (it would fight automatic grouping and close your tabs).
+let ownGrouping = 0;
+const ownGroups = new Set();
+async function tabloomGroup(opts) {
+  ownGrouping++;
+  try {
+    const id = await chrome.tabs.group(opts);
+    if (id != null) { ownGroups.add(id); setTimeout(() => ownGroups.delete(id), 120000)?.unref?.(); }
+    return id;
+  } finally { ownGrouping--; }
+}
+export const isOwnGroup = id => ownGrouping > 0 || ownGroups.has(id);
+
+export const TASK_TIMEOUT = 10000;
+function serial(fn, ms = TASK_TIMEOUT) {
+  const r = queue.then(() => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error('Tabloom svarede ikke i tide')), ms);
+    Promise.resolve().then(fn).then(v => { clearTimeout(timer); resolve(v); }, e => { clearTimeout(timer); reject(e); });
+  }));
+  queue = r.catch(console.error);
+  return r;
+}
 
 async function settings() {
   const { settings: s = {} } = await chrome.storage.local.get('settings');
@@ -66,9 +90,9 @@ export async function autoGroup() {
   for (const [key, ids] of buckets) {
     const g = classOf.get(ids[0]), target = existing.get(key);
     try {
-      if (target != null) await chrome.tabs.group({ groupId: target, tabIds: ids });
+      if (target != null) await tabloomGroup({ groupId: target, tabIds: ids });
       else if (ids.length >= 2) {
-        const id = await chrome.tabs.group({ tabIds: ids });
+        const id = await tabloomGroup({ tabIds: ids });
         await chrome.tabGroups.update(id, { title: displayName(g.name), color: g.color, collapsed: false });
         autoTitles[id] = displayName(g.name);
       } else continue;
@@ -117,7 +141,7 @@ async function cleanupGroups(m) {
   for (const { from, to } of merges) {
     const tabIds = tabs.filter(t => t.groupId === from).map(t => t.id);
     if (!tabIds.length) continue;
-    try { await chrome.tabs.group({ groupId: to, tabIds }); merged++; tabsMoved += tabIds.length; delete autoTitles[from]; } catch { ids.add(from); }
+    try { await tabloomGroup({ groupId: to, tabIds }); merged++; tabsMoved += tabIds.length; delete autoTitles[from]; } catch { ids.add(from); }
   }
   for (const id of ids) {
     const tabIds = tabs.filter(t => t.groupId === id).map(t => t.id);
@@ -222,7 +246,7 @@ async function groupTabs(groups) {
       windows.get(t.windowId).add(t.id);
     }
     for (const ids of windows.values()) {
-      const id = await chrome.tabs.group({ tabIds: [...ids] });
+      const id = await tabloomGroup({ tabIds: [...ids] });
       await chrome.tabGroups.update(id, { title: displayName(g.name), color: g.color, collapsed: true });
     }
   }
@@ -464,13 +488,16 @@ const wait = ms => new Promise(res => setTimeout(res, ms));
 export async function purgeGroup(group, { delay = 1200 } = {}) {
   const st = await purgeState();
   if (!st.on || !group || group.id == null) return false;
+  if (isOwnGroup(group.id)) return false;                       // made by Tabloom, not opened by you
   // A saved group opens first, then its tabs arrive: give them a moment.
   let ids = [];
   for (let i = 0; i < 4 && !ids.length; i++) {
     if (delay) await wait(delay);
     ids = (await allTabs()).filter(t => t.groupId === group.id).map(t => t.id);
   }
-  if (!ids.length) return false;
+  if (!ids.length || isOwnGroup(group.id)) return false;
+  const { autoTitles = {} } = await chrome.storage.local.get('autoTitles');
+  if (autoTitles[group.id]) return false;
   try { await chrome.tabs.ungroup(ids); } catch { return false; }   // an empty group is deleted
   if (st.close) {
     // Close the tabs that opened with it – but never a window's last tabs.

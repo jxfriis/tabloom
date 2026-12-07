@@ -35,8 +35,13 @@ try { sort = localStorage.getItem('tabloom.sort2') || 'smart'; } catch {}
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function icon(html) { const s = el('span'); s.innerHTML = html; return s.firstChild; }
 
+// Never wait forever on the background: after 12 s the popup says so instead of
+// sitting on "Henter …".
 async function send(type, extra = {}) {
-  const r = await chrome.runtime.sendMessage({ type, ...extra });
+  const r = await Promise.race([
+    chrome.runtime.sendMessage({ type, ...extra }),
+    new Promise((_, reject) => setTimeout(() => reject(Error('Baggrunden svarer ikke.')), 12000))
+  ]);
   if (!r?.ok) throw Error(r?.error || 'Handlingen kunne ikke gennemføres.');
   return r.data;
 }
@@ -862,4 +867,22 @@ async function updateRam() {
 updateRam();
 setInterval(updateRam, 2000);
 
-act(load);
+// If the very first load fails, show why and offer a restart – not an endless "Henter …".
+function showLoadError(e) {
+  $('#meta').textContent = 'Kunne ikke hente fanerne';
+  const box = el('div', 'load-error');
+  box.append(el('strong', '', 'Tabloom kunne ikke hente dine faner'), el('small', '', String(e?.message || e)));
+  const restart = el('button', 'primary', 'Genstart Tabloom');
+  restart.onclick = () => chrome.runtime.reload();
+  const retry = el('button', 'secondary', 'Prøv igen');
+  retry.onclick = () => { box.remove(); start(); };
+  const row = el('div', 'load-error-actions'); row.append(retry, restart);
+  box.append(row);
+  $('#scroll').prepend(box);
+}
+async function start() {
+  busy = true; document.body.classList.add('busy');
+  try { await load(); } catch (e) { console.error(e); showLoadError(e); }
+  finally { busy = false; document.body.classList.remove('busy'); }
+}
+start();

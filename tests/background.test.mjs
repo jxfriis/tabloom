@@ -132,3 +132,10 @@ test('closing a whole tab group deletes the group instead of letting Chrome save
  const r=await message({type:'CLOSE',ids:[1,2]});assert.equal(r.data.closed,2);
  assert.deepEqual(calls[0],['ungroup',[1]],'ungrouped first – the emptied group is deleted, not saved');assert.equal(calls[1][0],'remove');
  chrome.tabs.remove=origRemove;delete chrome.tabs.ungroup;});
+test('clean-up mode never deletes groups Tabloom itself just made (no fight with automatic grouping)',async()=>{reset();store={settings:{autoMode:'now'}};
+ let ungrouped=[];chrome.tabs.ungroup=async ids=>{ungrouped.push(...[ids].flat());};
+ await message({type:'PURGE_MODE',on:true,minutes:10});
+ tabs=[T(1,'https://youtube.com/1','a'),T(2,'https://youtube.com/2','b'),T(3,'https://x.example','x')];
+ await bg.autoGroup();const made=tabs.find(t=>t.id===1).groupId;assert.ok(made>0);
+ assert.equal(await bg.purgeGroup({id:made},{delay:0}),false);assert.deepEqual(ungrouped,[]);assert.deepEqual(removed,[],'no tab closed');
+ await message({type:'PURGE_MODE',on:false});delete chrome.tabs.ungroup;});
