@@ -4,6 +4,7 @@ import { recommend, scoreGroups, modelStats, closeChanceAfter, groupLastUsed, la
 import { closeRisk } from './closing.js';
 import { iconSvg } from './icons.js';
 import { readSystemMemory, estimateChrome, ramLevel, formatRam, describeRam } from './memory.js';
+import { reviewGroups, reviewLearned } from './categories.js';
 
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
@@ -134,13 +135,16 @@ function sortedGroups() {
 }
 
 function render() {
-  const settings = view === 'settings';
-  $('#workspace').hidden = settings; $('#settings').hidden = !settings; $('#footer').hidden = settings;
+  const settings = view === 'settings', cats = view === 'categories';
+  $('#workspace').hidden = settings || cats; $('#settings').hidden = !settings; $('#footer').hidden = settings || cats;
+  $('#categories').hidden = !cats; $('#cat-footer').hidden = !cats;
+  renderCatBadge();
   $('#meta').textContent = `${plural(data.tabs.length, 'fane', 'faner')} · ${plural(groups.length, 'gruppe', 'grupper')}`;
   const i = Math.max(0, SORTS.findIndex(s => s[0] === sort));
   $('#sort').style.setProperty('--i', i);
   $('#sort').querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-checked', String(n === i)));
   if (settings) renderSettings();
+  else if (cats) renderCategories();
   else { renderSuggestions(); renderGroups(); renderFooter(); }
   changed = new Set(); justOpened = null;
   if (data) firstPaint = false;
@@ -549,6 +553,130 @@ $('#edit-form').onsubmit = e => { e.preventDefault(); const name = displayName($
 
 $('#settings-button').onclick = () => act(async () => { view = view === 'settings' ? 'live' : 'settings'; await load(); });
 $('#back').onclick = () => act(async () => { view = 'live'; await load(); });
+
+// ───────── Kategorier: every open group + what Tabloom learned, with clean-up ─────────
+let catTab = 'chrome', catSel = new Set(), catConfirm = false, catDrag = null;
+const catReview = () => catTab === 'chrome'
+  ? reviewGroups(data.chromeGroups || [])
+  : reviewLearned(data.patterns, new Set(groups.map(g => g.name)));
+const catKey = r => catTab === 'chrome' ? 'g:' + r.id : 'n:' + r.name;
+function renderCatBadge() {
+  const n = (data?.chromeGroups ? reviewGroups(data.chromeGroups) : []).filter(r => r.recommend).length;
+  $('#cat-badge').hidden = !n; $('#cat-badge').textContent = n > 99 ? '99+' : n;
+}
+function renderCategories() {
+  const list = catReview(), keys = new Set(list.map(catKey));
+  catSel = new Set([...catSel].filter(k => keys.has(k)));
+  $('#cat-tabs').style.setProperty('--i', catTab === 'chrome' ? 0 : 1);
+  // Clean-up mode for saved groups (only on the Chrome tab).
+  const pg = data.purge || {};
+  $('#purge-card').hidden = catTab !== 'chrome';
+  $('#purge-card').classList.toggle('on', Boolean(pg.on));
+  $('#purge-toggle').textContent = pg.on ? 'Stop' : 'Start oprydning';
+  $('#purge-toggle').className = pg.on ? 'secondary purge-btn' : 'primary purge-btn';
+  $('#purge-info').textContent = pg.on
+    ? `Aktiv i ${Math.max(1, Math.round((pg.until - Date.now()) / 6e4))} min mere. Klik på hver gruppe i bogmærkelinjen – den slettes, når den åbner, og dens faner lukkes. ${pg.count ? `${plural(pg.count, 'gruppe', 'grupper')} slettet indtil nu.` : ''}`
+    : 'Chrome lader ikke udvidelser slette lukkede, gemte grupper direkte. Start oprydning, og klik så én gang på hver gruppe i bogmærkelinjen – Tabloom sletter den, i samme øjeblik den åbner.';
+  $('#cat-tabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.cat === catTab)));
+  const rec = list.filter(r => r.recommend).length;
+  $('#cat-summary').textContent = catTab === 'chrome'
+    ? (list.length ? `${plural(list.length, 'åben gruppe', 'åbne grupper')} · ${rec ? `${rec} anbefales fjernet` : 'ingen anbefales fjernet'}` : 'Ingen åbne grupper lige nu.')
+    : (list.length ? `${plural(list.length, 'kategori', 'kategorier')} husket · ${rec ? `${rec} ikke set i 14 dage` : 'alle er i brug'}` : 'Tabloom har ikke lært nogen kategorier endnu.');
+  $('#cat-recommended').textContent = rec ? `Markér anbefalede (${rec})` : 'Markér anbefalede';
+  $('#cat-recommended').disabled = !rec;
+  const colorOf = new Map(groups.map(g => [g.name, g.color]));
+  const root = $('#cat-list'); root.replaceChildren();
+  for (const r of list) {
+    const k = catKey(r), on = catSel.has(k);
+    const row = el('div', `cat-row${on ? ' selected' : ''}${r.recommend ? ' rec' : ''}`);
+    row.dataset.key = k;
+    row.style.setProperty('--color', `var(--${(catTab === 'chrome' ? r.color : colorOf.get(r.name)) || 'grey'})`);
+    const box = el('input', 'cat-box'); box.type = 'checkbox'; box.checked = on; box.tabIndex = -1;
+    const name = catTab === 'chrome' ? (r.title || 'Uden navn') : displayName(r.name);
+    const main = el('div', 'cat-main');
+    const title = el('span', 'cat-title'); title.insertAdjacentHTML('afterbegin', iconSvg(name, 12)); title.append(name);
+    const age = r.lastUsed ? formatAge(Date.now() - r.lastUsed) : '';
+    const meta = catTab === 'chrome'
+      ? `${plural(r.tabs, 'fane', 'faner')}${age ? ` · sidst brugt ${age === 'nu' ? 'nu' : age + ' siden'}` : ''}${r.byTabloom ? ' · lavet af Tabloom' : ''}`
+      : `brugt ${r.uses}× · lukket ${r.closes}×${age ? ` · sidst set ${age} siden` : ''}`;
+    main.append(title, el('span', 'cat-meta', meta));
+    const tags = el('span', 'cat-tags');
+    for (const reason of r.reasons.slice(0, 2)) tags.append(el('span', `cat-tag${r.recommend ? ' rec' : ''}`, reason));
+    row.append(box, el('span', 'group-mark'), main, tags);
+    root.append(row);
+  }
+  $('#cat-note').textContent = catTab === 'chrome'
+    ? 'Fjern = gruppen opløses, fanerne bliver åbne. Dubletter i samme vindue samles i den, der beholdes. Gemte (lukkede) grupper i bogmærkelinjen giver Chrome ikke udvidelser adgang til – klik på en, så åbner den og dukker op her.'
+    : 'Glem = Tabloom glemmer, hvad den har lært om kategorien. Dine faner og grupper røres ikke.';
+  renderCatFooter(list);
+}
+function renderCatFooter(list = catReview()) {
+  const n = catSel.size, b = $('#cat-action');
+  $('#cat-selection').textContent = n ? `${n} valgt` : 'Klik eller træk for at markere';
+  b.disabled = !n;
+  b.classList.toggle('confirm', catConfirm);
+  b.textContent = catTab === 'chrome'
+    ? (n ? `Fjern ${plural(n, 'gruppe', 'grupper')}` : 'Fjern valgte')
+    : catConfirm ? `Bekræft – glem ${n}` : (n ? `Glem ${plural(n, 'kategori', 'kategorier')}` : 'Glem valgte');
+}
+function setCatSel(next) { catSel = next; catConfirm = false; renderCategories(); }
+$('#cat-button').onclick = () => act(async () => { view = view === 'categories' ? 'live' : 'categories'; catSel.clear(); await load(); });
+$('#cat-back').onclick = () => act(async () => { view = 'live'; await load(); });
+$('#cat-tabs').querySelectorAll('button').forEach(b => b.onclick = () => { catTab = b.dataset.cat; catSel.clear(); catConfirm = false; renderCategories(); });
+$('#purge-toggle').onclick = () => act(async () => {
+  const on = !data.purge?.on;
+  await send('PURGE_MODE', { on, minutes: 10 });
+  await load();
+  toast(on ? 'Oprydning i gang – klik på grupperne i bogmærkelinjen.' : `Oprydning stoppet${data.purge?.count ? ` – ${plural(data.purge.count, 'gruppe', 'grupper')} slettet` : ''}.`);
+});
+$('#cat-recommended').onclick = () => setCatSel(new Set(catReview().filter(r => r.recommend).map(catKey)));
+$('#cat-all').onclick = () => { const all = catReview().map(catKey); setCatSel(all.every(k => catSel.has(k)) ? new Set() : new Set(all)); };
+$('#cat-clear').onclick = () => setCatSel(new Set());
+$('#cat-action').onclick = () => act(async () => {
+  const list = catReview(), chosen = list.filter(r => catSel.has(catKey(r)));
+  if (!chosen.length) return;
+  if (catTab === 'chrome') {
+    // A duplicate merges into its kept group – unless that one is being removed too.
+    const merge = chosen.filter(r => r.mergeInto != null && !catSel.has('g:' + r.mergeInto)).map(r => ({ from: r.id, to: r.mergeInto }));
+    const ungroup = chosen.filter(r => !merge.some(m => m.from === r.id)).map(r => r.id);
+    const res = await send('CLEANUP_GROUPS', { ungroup, merge });
+    catSel.clear(); await load();
+    toast(`${plural(res.removed + res.merged, 'gruppe', 'grupper')} fjernet – fanerne er stadig åbne.`);
+  } else {
+    if (!catConfirm) { catConfirm = true; renderCatFooter(list); return; }
+    await send('FORGET_GROUPS', { names: chosen.map(r => r.name) });
+    catSel.clear(); catConfirm = false; await load();
+    toast(`${plural(chosen.length, 'kategori', 'kategorier')} glemt.`);
+  }
+});
+// Click or hold the left button and drag over rows to select many.
+function catRowAt(x, y) { return document.elementFromPoint(x, y)?.closest('.cat-row') || null; }
+function catPaint(row) {
+  if (!row || catDrag.seen.has(row)) return;
+  catDrag.seen.add(row);
+  const k = row.dataset.key;
+  if (catDrag.add) catSel.add(k); else catSel.delete(k);
+  row.classList.toggle('selected', catDrag.add); row.querySelector('.cat-box').checked = catDrag.add;
+  catConfirm = false; renderCatFooter();
+}
+$('#cat-list').addEventListener('pointerdown', e => {
+  const row = e.target.closest('.cat-row');
+  if (!row || e.button !== 0 || busy) return;
+  e.preventDefault();
+  catDrag = { add: !catSel.has(row.dataset.key), seen: new Set(), y: e.clientY };
+  document.body.classList.add('dragging');
+  catPaint(row);
+});
+document.addEventListener('pointermove', e => {
+  if (!catDrag) return;
+  const steps = Math.max(1, Math.ceil(Math.abs(e.clientY - catDrag.y) / 8));
+  for (let i = 1; i <= steps; i++) catPaint(catRowAt(e.clientX, catDrag.y + (e.clientY - catDrag.y) * i / steps));
+  catDrag.y = e.clientY;
+  const box = $('#categories').getBoundingClientRect();
+  if (e.clientY > box.bottom - 30) $('#categories').scrollTop += 10; else if (e.clientY < box.top + 30) $('#categories').scrollTop -= 10;
+});
+document.addEventListener('pointerup', () => { if (!catDrag) return; catDrag = null; document.body.classList.remove('dragging'); renderCategories(); });
+$('#cat-list').addEventListener('click', e => { if (e.target.closest('.cat-box')) e.preventDefault(); });
 $('#search').oninput = render;
 $('#sort').querySelectorAll('button').forEach(b => b.onclick = () => {
   sort = b.dataset.sort;

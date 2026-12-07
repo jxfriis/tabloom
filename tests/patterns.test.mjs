@@ -43,7 +43,7 @@ test('undo restores the learned idle time from before the close', () => {
 test('frequent use raises the patience threshold', () => {
   const p = emptyPatterns();
   for (let i = 19; i >= 0; i--) recordUse(p, 'GitHub', now - i * H);
-  assert.ok(threshold(p.groups.GitHub) > threshold(null));
+  assert.ok(threshold(p.groups.GitHub, emptyPatterns(), 'GitHub', now) > threshold(null, emptyPatterns(), '_', now));   // fixed clock: not the real date
 });
 
 test('use bursts within five minutes count once', () => {

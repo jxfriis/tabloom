@@ -1,7 +1,7 @@
 import test from'node:test';import assert from'node:assert/strict';
 const event=()=>({listeners:[],addListener(fn){this.listeners.push(fn);}});
 let syncStore={},store={},tabs=[],removed=[],grouped=[],chromeGroups=[],groupUpdates=[],badge=null,badgeColor=null;
-globalThis.chrome={storage:{onChanged:event(),sync:{async get(){return structuredClone(syncStore);},async set(v){Object.assign(syncStore,structuredClone(v));},async remove(keys){for(const k of [keys].flat())delete syncStore[k];}},local:{async get(){return structuredClone(store);},async set(v){Object.assign(store,structuredClone(v));},async remove(keys){for(const k of keys)delete store[k];}}},tabs:{async query(){return structuredClone(tabs);},async remove(id){const list=[id].flat();if(list.some(x=>!tabs.some(t=>t.id===x)))throw Error('No tab with id');for(const x of list){removed.push(x);tabs=tabs.filter(t=>t.id!==x);}},async group(g){grouped.push(g);const id=g.groupId??100+grouped.length;for(const t of tabs)if(g.tabIds.includes(t.id))t.groupId=id;if(g.groupId==null)chromeGroups.push({id,windowId:tabs.find(t=>g.tabIds.includes(t.id))?.windowId??1,title:''});return id;},onCreated:event(),onUpdated:event(),onRemoved:event(),onActivated:event()},tabGroups:{TAB_GROUP_ID_NONE:-1,async update(id,p){groupUpdates.push([id,p]);const g=chromeGroups.find(x=>x.id===id);if(g&&p.title)g.title=p.title;},async query(){return structuredClone(chromeGroups);}},action:{async setBadgeText(o){badge=o.text;},async setBadgeBackgroundColor(o){badgeColor=o.color;},async setBadgeTextColor(){},async setTitle(){}},runtime:{onMessage:event(),onInstalled:event()},alarms:{create(){},async get(){},async clear(){},onAlarm:event()}};
+globalThis.chrome={storage:{onChanged:event(),sync:{async get(){return structuredClone(syncStore);},async set(v){Object.assign(syncStore,structuredClone(v));},async remove(keys){for(const k of [keys].flat())delete syncStore[k];}},local:{async get(){return structuredClone(store);},async set(v){Object.assign(store,structuredClone(v));},async remove(keys){for(const k of keys)delete store[k];}}},tabs:{async query(){return structuredClone(tabs);},async remove(id){const list=[id].flat();if(list.some(x=>!tabs.some(t=>t.id===x)))throw Error('No tab with id');for(const x of list){removed.push(x);tabs=tabs.filter(t=>t.id!==x);}},async group(g){grouped.push(g);const id=g.groupId??100+grouped.length;for(const t of tabs)if(g.tabIds.includes(t.id))t.groupId=id;if(g.groupId==null)chromeGroups.push({id,windowId:tabs.find(t=>g.tabIds.includes(t.id))?.windowId??1,title:''});return id;},onCreated:event(),onUpdated:event(),onRemoved:event(),onActivated:event()},tabGroups:{onCreated:event(),TAB_GROUP_ID_NONE:-1,async update(id,p){groupUpdates.push([id,p]);const g=chromeGroups.find(x=>x.id===id);if(g&&p.title)g.title=p.title;},async query(){return structuredClone(chromeGroups);}},action:{async setBadgeText(o){badge=o.text;},async setBadgeBackgroundColor(o){badgeColor=o.color;},async setBadgeTextColor(){},async setTitle(){}},runtime:{onMessage:event(),onInstalled:event()},alarms:{create(){},async get(){},async clear(){},onAlarm:event()}};
 const bg=await import('../extension/background.js');
 const message=m=>new Promise(resolve=>chrome.runtime.onMessage.listeners[0](m,{},resolve));
 const tab=(id,url,extra={})=>({id,url,title:'Test',windowId:1,...extra});
@@ -103,3 +103,32 @@ test('sync: choosing "Synkroniseret" shares this PC\x27s learning and merges wha
  assert.ok(syncStore.tb_g0.some(row=>row[0]==='GitHub'));
  // Separate mode never touches sync.
  syncStore={};await message({type:'SETTINGS',patch:{syncMode:'local'}});await bg.pushSync();assert.deepEqual(syncStore,{});});
+test('cleanup: duplicates are merged into the kept group, other groups are dissolved with tabs left open and left alone',async()=>{reset();store={settings:{autoMode:'now'},autoTitles:{41:'YouTube',42:'YouTube',43:'Cloud'}};
+ chromeGroups=[{id:41,windowId:1,title:'YouTube'},{id:42,windowId:1,title:'YouTube'},{id:43,windowId:1,title:'Cloud'}];
+ let ungrouped=[];chrome.tabs.ungroup=async ids=>{ungrouped.push(...[ids].flat());for(const t of tabs)if([ids].flat().includes(t.id))t.groupId=-1;};
+ tabs=[T(1,'https://youtube.com/1','a',{groupId:41}),T(2,'https://youtube.com/2','b',{groupId:41}),T(3,'https://youtube.com/3','c',{groupId:42}),T(4,'https://onenote.cloud.microsoft/x','n',{groupId:43})];
+ const g=await message({type:'GET'});assert.equal(g.data.chromeGroups.length,3);assert.equal(g.data.chromeGroups.find(x=>x.id===41).tabs,2);assert.ok(g.data.chromeGroups[0].byTabloom);
+ const r=await message({type:'CLEANUP_GROUPS',ungroup:[43],merge:[{from:42,to:41}]});
+ assert.deepEqual(r.data,{removed:1,merged:1,tabsMoved:1});assert.deepEqual(grouped,[{groupId:41,tabIds:[3]}]);assert.deepEqual(ungrouped,[4]);
+ assert.equal(tabs.length,4,'no tab was closed');assert.ok(store.leftAlone.includes(4),'auto-grouping leaves the freed tab alone');
+ await bg.autoGroup();assert.ok(!grouped.slice(1).some(x=>x.tabIds.includes(4)));
+ assert.equal(store.autoTitles[43],undefined);delete chrome.tabs.ungroup;});
+test('forgetting learned categories removes their stats and weight',async()=>{reset();store={patterns:{groups:{Gammel:{uses:2,updated:1},Ny:{uses:1,updated:Date.now()}},snooze:{'group:Gammel':Date.now()+1e7},model:{w:{'g:Gammel':1.2},n:3,pv:2}}};
+ await message({type:'FORGET_GROUPS',names:['Gammel']});assert.equal(store.patterns.groups.Gammel,undefined);assert.ok(store.patterns.groups.Ny);assert.equal(store.patterns.model.w['g:Gammel'],undefined);assert.equal(store.patterns.snooze['group:Gammel'],undefined);});
+test('clean-up mode: a saved group you open is deleted (ungrouped) and its just-opened tabs closed; off = untouched',async()=>{reset();
+ let ungrouped=[];chrome.tabs.ungroup=async ids=>{ungrouped.push(...[ids].flat());for(const t of tabs)if([ids].flat().includes(t.id))t.groupId=-1;};
+ tabs=[T(1,'https://work.example/a','a'),T(2,'https://gemini.google.com/x','g',{groupId:61}),T(3,'https://gemini.google.com/y','g2',{groupId:61})];
+ assert.equal(await bg.purgeGroup({id:61},{delay:0}),false,'mode off: nothing happens');assert.deepEqual(ungrouped,[]);
+ const st=(await message({type:'PURGE_MODE',on:true,minutes:10})).data;assert.equal(st.on,true);assert.equal(st.count,0);
+ assert.equal(await bg.purgeGroup({id:61},{delay:0}),true);assert.deepEqual(ungrouped,[2,3]);assert.deepEqual(removed,[2,3]);assert.ok(tabs.some(t=>t.id===1),'other tabs untouched');
+ assert.equal((await bg.purgeState()).count,1);
+ // Never closes a window's last tabs (that would close the window).
+ tabs=[T(7,'https://x.example/a','x',{groupId:62,windowId:5})];removed=[];await bg.purgeGroup({id:62},{delay:0});assert.deepEqual(removed,[],'kept: only tab in its window');assert.ok(ungrouped.includes(7),'but the group is still deleted');
+ await message({type:'PURGE_MODE',on:false});assert.equal((await bg.purgeState()).on,false);delete chrome.tabs.ungroup;});
+test('closing a whole tab group deletes the group instead of letting Chrome save it',async()=>{reset();
+ const calls=[];chrome.tabs.ungroup=async ids=>{calls.push(['ungroup',[ids].flat()]);for(const t of tabs)if([ids].flat().includes(t.id))t.groupId=-1;};
+ const origRemove=chrome.tabs.remove;chrome.tabs.remove=async ids=>{calls.push(['remove',[ids].flat()]);return origRemove(ids);};
+ tabs=[T(1,'https://ekvidenbase.example/a','Ekvidenbase',{groupId:71}),T(2,'https://other.example','x')];
+ const r=await message({type:'CLOSE',ids:[1,2]});assert.equal(r.data.closed,2);
+ assert.deepEqual(calls[0],['ungroup',[1]],'ungrouped first – the emptied group is deleted, not saved');assert.equal(calls[1][0],'remove');
+ chrome.tabs.remove=origRemove;delete chrome.tabs.ungroup;});

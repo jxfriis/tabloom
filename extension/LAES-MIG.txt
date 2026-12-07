@@ -1,4 +1,4 @@
-TABLOOM 1.4 — RO I DINE FANER
+TABLOOM 1.5 — RO I DINE FANER
 
 INSTALLATION
 1. Pak ZIP-filen ud (højreklik → Udpak alle), og læg mappen et sted, hvor den kan blive.
@@ -17,6 +17,13 @@ Tandhjulet → Synkronisering → "Synkroniseret" deler dine valg, det lærte og
 indstillingerne via din egen Google-konto (Chrome-synk). Vælg det på begge
 computere, og sørg for at Chrome er logget ind med synkronisering slået til.
 "Kun denne computer" holder alt lokalt (standard).
+
+KATEGORIER OG GEMTE GRUPPER
+Lag-ikonet i toppen viser alle åbne grupper med forslag til oprydning (klik eller
+træk for at markere, "Fjern" opløser grupperne – fanerne bliver åbne). Gemte grupper i
+bogmærkelinjen: tryk "Start oprydning" og klik én gang på hver gruppe – Tabloom
+sletter den, når den åbner. Lukker du faner i Tabloom, slettes gruppen i stedet for
+at blive gemt i bogmærkelinjen.
 
 SÅDAN BRUGES DEN
 - Klik på ikonet for at åbne popupen. Den åbner aldrig af sig selv.

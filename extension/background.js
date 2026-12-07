@@ -92,6 +92,43 @@ async function syncAutoAlarm() {
 async function allTabs() { return chrome.tabs.query({ windowType: 'normal' }); }
 async function live() { return (await allTabs()).filter(eligible); }
 async function loadPatterns() { const { patterns } = await chrome.storage.local.get('patterns'); return normalizePatterns(patterns); }
+// Every open Chrome tab group with its size, when it was last used and whether
+// Tabloom made it. (Chrome offers extensions no access to saved, closed groups.)
+async function openGroups(tabs) {
+  let list = [];
+  try { list = await chrome.tabGroups.query({}); } catch { return []; }
+  const { autoTitles = {} } = await chrome.storage.local.get('autoTitles'), now = Date.now();
+  return list.map(g => {
+    const members = tabs.filter(t => t.groupId === g.id);
+    return { id: g.id, title: g.title || '', color: g.color, windowId: g.windowId, tabs: members.length,
+      lastUsed: members.reduce((m, t) => Math.max(m, t.active ? now : (t.lastAccessed || 0)), 0),
+      active: members.some(t => t.active), byTabloom: Boolean(autoTitles[g.id]) };
+  });
+}
+
+// Remove groups (the tabs stay open). Duplicates in the same window are merged
+// into the group that is kept. Removed tabs are left alone by automatic grouping.
+async function cleanupGroups(m) {
+  const tabs = await allTabs(), ids = new Set((m.ungroup || []).filter(Number.isInteger));
+  const merges = (m.merge || []).filter(x => Number.isInteger(x?.from) && Number.isInteger(x?.to));
+  const { leftAlone = [], autoTitles = {} } = await chrome.storage.local.get(['leftAlone', 'autoTitles']);
+  const skip = new Set(leftAlone);
+  let removed = 0, merged = 0, tabsMoved = 0;
+  for (const { from, to } of merges) {
+    const tabIds = tabs.filter(t => t.groupId === from).map(t => t.id);
+    if (!tabIds.length) continue;
+    try { await chrome.tabs.group({ groupId: to, tabIds }); merged++; tabsMoved += tabIds.length; delete autoTitles[from]; } catch { ids.add(from); }
+  }
+  for (const id of ids) {
+    const tabIds = tabs.filter(t => t.groupId === id).map(t => t.id);
+    if (!tabIds.length) continue;
+    try { await chrome.tabs.ungroup(tabIds); removed++; tabIds.forEach(t => skip.add(t)); delete autoTitles[id]; } catch {}
+  }
+  await chrome.storage.local.set({ leftAlone: [...skip], autoTitles });
+  cache.at = 0;
+  return { removed, merged, tabsMoved };
+}
+
 async function savePatterns(p) { await chrome.storage.local.set({ patterns: prune(p) }); await markDirty(); }
 
 // ───────── Sync between your computers (optional) ─────────
@@ -204,6 +241,12 @@ async function closeTabs(m) {
   targets.forEach(t => closingViaTabloom.add(t.id));
 
   const ids = targets.map(t => t.id);
+  // Chrome SAVES a tab group (bookmarks bar) when all its tabs are closed. Taking the
+  // tabs out of their group first makes Chrome delete the emptied group instead, so
+  // closing in Tabloom never leaves saved groups behind. Grouping alike tabs again
+  // later simply creates a fresh group.
+  const grouped = targets.filter(t => (t.groupId ?? -1) !== -1).map(t => t.id);
+  if (grouped.length) { try { await chrome.tabs.ungroup?.(grouped); } catch { /* still close them */ } }
   try { if (ids.length) await chrome.tabs.remove(ids); }
   catch {
     // A tab may have vanished in the meantime; retry the rest one by one.
@@ -261,7 +304,7 @@ async function handle(m) {
     // Every tab (incl. chrome:// and sleeping ones) for the RAM estimate.
     const memTabs = tabs.map(t => ({ url: t.url || '', discarded: Boolean(t.discarded), audible: Boolean(t.audible) }));
     const { syncAt = 0, syncBytes = 0 } = await chrome.storage.local.get(['syncAt', 'syncBytes']);
-    return { settings: await settings(), tabs: tabs.filter(eligible), windowTabs, memTabs, patterns: await loadPatterns(), history: await hasHistory(), sync: { at: syncAt, bytes: syncBytes, available: Boolean(chrome.storage.sync) } };
+    return { settings: await settings(), tabs: tabs.filter(eligible), windowTabs, memTabs, patterns: await loadPatterns(), history: await hasHistory(), sync: { at: syncAt, bytes: syncBytes, available: Boolean(chrome.storage.sync) }, chromeGroups: await openGroups(tabs), purge: await purgeState() };
   }
   if (m.type === 'HISTORY_SYNC') return syncHistory(true);
   if (m.type === 'HISTORY_CLEAR') {
@@ -335,6 +378,21 @@ async function handle(m) {
     for (const name of names) recordUndo(p, name);
     await savePatterns(p); return true;
   }
+  if (m.type === 'CLEANUP_GROUPS') return cleanupGroups(m);
+  if (m.type === 'PURGE_MODE') {
+    // Clean-up mode for SAVED groups: Chrome gives extensions no access to closed,
+    // saved groups – but it does tell us when one is opened. While this mode is on,
+    // every group that opens is dissolved (deleting it) and its just-opened tabs closed.
+    const on = Boolean(m.on), minutes = Math.min(Math.max(Number(m.minutes) || 10, 1), 30);
+    await chrome.storage.local.set({ purgeUntil: on ? Date.now() + minutes * 6e4 : 0, purgeClose: m.close !== false, ...(on ? { purgeCount: 0 } : {}) });
+    return purgeState();
+  }
+  if (m.type === 'FORGET_GROUPS') {
+    // Forget learned categories: their stats, their own weight and any Behold-pause.
+    const p = await loadPatterns();
+    for (const name of (m.names || []).filter(x => typeof x === 'string')) { delete p.groups[name]; delete p.model.w['g:' + name]; delete p.snooze['group:' + name]; }
+    await savePatterns(p); return true;
+  }
   if (m.type === 'FORGET') { await chrome.storage.local.set({ patterns: emptyPatterns() }); return true; }
   throw Error('Ukendt handling');
 }
@@ -396,6 +454,35 @@ serial(() => syncAutoAlarm()).catch(() => {});
 // Suggestions appear as tabs go idle, so re-check every 10 minutes (and after tab changes).
 chrome.alarms.create('badge', { periodInMinutes: 10 });
 serial(() => updateBadge()).catch(() => {});
+
+// ───────── Clean-up mode: delete saved tab groups as you open them ─────────
+export async function purgeState() {
+  const { purgeUntil = 0, purgeCount = 0, purgeClose = true } = await chrome.storage.local.get(['purgeUntil', 'purgeCount', 'purgeClose']);
+  return { on: purgeUntil > Date.now(), until: purgeUntil, count: purgeCount, close: purgeClose };
+}
+const wait = ms => new Promise(res => setTimeout(res, ms));
+export async function purgeGroup(group, { delay = 1200 } = {}) {
+  const st = await purgeState();
+  if (!st.on || !group || group.id == null) return false;
+  // A saved group opens first, then its tabs arrive: give them a moment.
+  let ids = [];
+  for (let i = 0; i < 4 && !ids.length; i++) {
+    if (delay) await wait(delay);
+    ids = (await allTabs()).filter(t => t.groupId === group.id).map(t => t.id);
+  }
+  if (!ids.length) return false;
+  try { await chrome.tabs.ungroup(ids); } catch { return false; }   // an empty group is deleted
+  if (st.close) {
+    // Close the tabs that opened with it – but never a window's last tabs.
+    const all = await allTabs(), win = all.find(t => ids.includes(t.id))?.windowId;
+    const others = all.filter(t => t.windowId === win && !ids.includes(t.id));
+    if (others.length) { ids.forEach(id => closingViaTabloom.add(id)); try { await chrome.tabs.remove(ids); } catch {} }
+  }
+  const { purgeCount = 0 } = await chrome.storage.local.get('purgeCount');
+  await chrome.storage.local.set({ purgeCount: purgeCount + 1 });
+  return true;
+}
+chrome.tabGroups?.onCreated?.addListener(g => { purgeGroup(g).catch(() => {}); });
 
 // Another computer shared something: merge it in.
 chrome.storage.onChanged?.addListener((changes, area) => {
