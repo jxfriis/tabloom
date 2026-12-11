@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tabloom · Ro i dine faner",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAn8a/u68ykv6nXUIaBf9sAGu4JKWvpIVWfYdsXZ4WiKrxAqSvTDePeJnWlicwmfCeEAau+DUVDuM3yudBaINZvVbWkCpGTD0ZNdq+nfiztmIYNHMg+jH2Lf2Rc/XpN4oV73PCRWHCUlj2yrucxXbC+VdtN+3JroedsZdhjJmv32nVZnS0/rP87gzWwgJfJvM74JpAQJdM1IZvRBADfwM8sxTEvXXQ10rfFusAmaw1wLBOyw25kw8CjGxXwfvDrB9ER468gqfnAIPDmP8RMAfHajHO2dFno4phAStIkTlGubdX7zIOfDN12fgLoAsuHN5CaO0LdKf2ECiyFW3TtfRFywIDAQAB",
   "description": "Gruppér dine faner intelligent. Afkryds og luk enkelte faner eller hele grupper direkte i popupen.",
   "minimum_chrome_version": "121",

@@ -138,7 +138,7 @@ test('screenshot regression: AI and social apps are platforms you return to, not
   assert.ok(!groups.some(g => g.name === 'Arbejde & projekter'), 'X no longer lands in a work topic');
   // Unknown topic after 20 h is a guess: shown humbly, but still ranked above the apps.
   const design = s.get('Design & inspiration').p;
-  assert.ok(design > s.get('Gemini').p && design < 0.7, `design ${design}`);
+  assert.ok(design > s.get('Gemini').p && design < 0.8, `design ${design}`);
 });
 
 test('Behold on one group never lowers any other group, and the kept one sinks', () => {
@@ -173,4 +173,20 @@ test('every scored guess is logged (newest first, max 50) with what you did and 
   assert.equal(log.length, 50);
   assert.ok(log[0].at >= log[49].at);
   for (const l of log) { assert.ok(['Nyheder', 'GitHub'].includes(l.name)); assert.ok(l.label === 0 || l.label === 1); assert.equal(typeof l.hit, 'boolean'); assert.ok(l.p >= 0 && l.p <= 1); }
+});
+
+test('screenshot regression: OneDrive you use every day sinks; brand-new one-off sites rise above it', () => {
+  const now = start + 80 * D, p = emptyPatterns();
+  // OneDrive used on 12 different days, never closed.
+  for (let d = 12; d >= 1; d--) recordUse(p, 'OneDrive', now - d * D + 10 * H);
+  let id = 1; const T = (url, title, h) => ({ id: id++, url, title, windowId: 1, lastAccessed: now - h * H });
+  const groups = classify([
+    T('https://onedrive.live.com/a', 'Dokumenter', 20), T('https://x-my.sharepoint.com/personal/y/Documents/Rapport.docx', 'Rapport.docx', 22),
+    T('https://craftedbygc.com/', 'Crafted by GC', 14), T('https://superhuman.com/', 'Superhuman', 16), T('https://raycast.com/', 'Raycast', 13),
+    ...[1, 2, 3, 4, 5, 6].map(i => T(`https://refero.design/p/${i}`, 'Refero ' + i, 15))
+  ]);
+  const s = scoreGroups(groups, p, now);
+  const one = s.get('OneDrive').p;
+  for (const g of groups.filter(g => g.name !== 'OneDrive')) assert.ok(s.get(g.name).p > one, `${g.name} ${s.get(g.name).p} should be above OneDrive ${one}`);
+  assert.ok(one < 0.2, `OneDrive ${one}`);
 });

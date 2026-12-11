@@ -31,11 +31,13 @@ export function minIdle(e, kind) { return Math.max(15, 0.5 * refIdle(e, kind)); 
 // Prior weights. Calibrated so an unknown group idle ~5 h is ≈55 %, idle 30 min ≈8 %.
 // Bumped whenever PRIOR changes, so stored models re-base on the new priors
 // (keeping what they learned per group).
-export const PRIOR_VERSION = 2;
+export const PRIOR_VERSION = 3;
 export const PRIOR = {
   bias: -2.0, idle: 0.6, overdue: 0.9, closeRate: 3.0, uses: -0.4, tabs: 0.1, hour: -1.5, dup: 1.0,
   kPlatform: -1.0, kStudy: -1.6, kSite: 0,      // kind of group (topic = baseline)
-  histDays: -2.2, histPages: -0.2                 // from browser history, if you allowed it
+  histDays: -2.2, histPages: -0.2,                // from browser history, if you allowed it
+  familiar: -0.9,   // used on many different days → a fixture you keep (OneDrive, mail …)
+  novel: 1.0        // a site/subject you have never been seen using, left alone a while → a one-off
 };
 
 export function emptyModel() { return { w: { ...PRIOR }, n: 0, acc: null, hits: 0, misses: 0, log: [], lastTrain: [], pv: PRIOR_VERSION }; }
@@ -82,6 +84,9 @@ export function recordUse(p, name, now = Date.now()) {
       e.gap = e.gap ? Math.exp(0.7 * Math.log(e.gap) + 0.3 * Math.log(gap)) : gap;
     }
     e.uses += 1;
+    // Distinct days of use (last 45): “fast” groups recur day after day.
+    const today = Math.floor(now / DAY);
+    e.days = [...new Set([...(Array.isArray(e.days) ? e.days : []), today])].filter(d => d > today - 45).slice(-45);
     e.hours[new Date(now).getHours()] += 1;
   }
   e.lastUse = now;
@@ -198,6 +203,13 @@ export function groupKind(g) {
   return 'topic';
 }
 
+// On how many different days (of the last 45) you used the group.
+export function useDays(e, now = Date.now()) {
+  if (!e || !Array.isArray(e.days)) return 0;
+  const today = Math.floor(now / DAY);
+  return e.days.filter(d => d > today - 45).length;
+}
+
 function featuresAt(name, idleMin, tabCount, dupShare, e, now, kind = 'topic') {
   const c = e ? e.closes + 2 * e.accepted : 0, k = e ? 2 * e.kept : 0;
   let hour = 0;
@@ -220,6 +232,10 @@ function featuresAt(name, idleMin, tabCount, dupShare, e, now, kind = 'topic') {
     // Browser history (opt-in): on how many of the last 30 days, and how many pages.
     histDays: e?.hist ? Math.min(e.hist.days, 30) / 30 : 0,
     histPages: e?.hist ? Math.log1p(e.hist.pages) : 0,
+    familiar: Math.log1p(useDays(e, now)),
+    // A one-off: a site or subject with (almost) no history here, more so the longer
+    // it has been left alone (full weight after 12 h). Platforms/study sources never count.
+    novel: (kind === 'site' || kind === 'topic') && (e?.uses || 0) < 2 && !(e?.hist?.days > 2) ? Math.min(1, idleMin / 720) : 0,
     ['g:' + name]: 1                                                      // learned per-group bias
   };
 }
@@ -327,12 +343,14 @@ function explain(pred, e, idleMs, kind) {
     r.push(e.idleAtClose != null ? `du rydder normalt op efter ${formatAge(ref * MIN)}` : `du vender normalt tilbage inden for ${formatAge(ref * MIN)}`);
   }
   if (parts.closeRate > 0.5) r.push('du lukker den tit');
+  if (parts.novel > 0.4) r.push('ny side, du ikke er vendt tilbage til');
   if (parts.hour < -0.2) r.push('ikke dens sædvanlige tidspunkt');
   if (parts.dup > 0.2) r.push('har dubletter');
   const gb = Object.entries(parts).find(([k]) => k.startsWith('g:'));
   if (gb && gb[1] > 0.3 && r.length < 3) r.push('lært af dine valg');
   // What holds it back (shown in the Smart-sort tooltip for low scores).
   if (e?.hist && parts.histDays < -0.5) r.push(`brugt ${Math.round(e.hist.days)} af de sidste 30 dage`);
+  else if (useDays(e) >= 3 && parts.familiar < -0.8) r.push(`brugt på ${useDays(e)} forskellige dage`);
   else if (kind === 'study') r.push('studiekilde – får længere tid');
   else if (kind === 'platform' && pred.p < SUGGEST_AT) r.push('en side du vender tilbage til');
   return r.slice(0, 3).join(' · ');
